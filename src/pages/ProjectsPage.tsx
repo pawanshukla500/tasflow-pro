@@ -5,11 +5,11 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
+import { ProjectMark } from "@/components/project/ProjectMark";
 import { useProjects, useProjectMutations } from "@/hooks/useProjects";
 import { supabase } from "@/integrations/supabase/client";
 import { type ProjectRow, type ProjectStatusBreakdown, type ProjectWithStats } from "@/lib/projects";
-import { PROJECT_FLOW_STEPS, PROJECT_BLOCKED_STEP, pipelineStatusOf } from "@/lib/projectPipeline";
-import { cn } from "@/lib/utils";
+import { pipelineStatusOf } from "@/lib/projectPipeline";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
@@ -97,7 +97,7 @@ export default function ProjectsPage() {
     <div className="p-4 md:p-6 page-enter">
       <PageHeader
         title="Projects"
-        description="Spaces for work — board, list, calendar, and workflows share the same tasks, like AppFlowy databases."
+        description="Open a space to see its process, people, and tasks."
         actions={
           <div className="flex items-center gap-2">
             <Button
@@ -140,133 +140,75 @@ export default function ProjectsPage() {
           }}
         />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 stagger-children">
+        <ul className="max-w-3xl divide-y divide-border/60">
           {visible.map((project) => {
-            const total = project.openTaskCount + project.doneTaskCount;
-            const steps = [...PROJECT_FLOW_STEPS, PROJECT_BLOCKED_STEP];
+            const summary = projectSummary(project);
             return (
-              <div
-                key={project.id}
-                role="link"
-                tabIndex={0}
-                onClick={() => navigate(`/projects/${project.id}`)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    navigate(`/projects/${project.id}`);
-                  }
-                }}
-                className="text-left bg-card rounded-2xl border border-border/80 overflow-hidden shadow-sm hover:shadow-md transition-shadow cursor-pointer"
-              >
-                <div className="h-1.5" style={{ backgroundColor: project.color }} />
-                <div className="p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="h-10 w-10 rounded-xl flex items-center justify-center text-xl shrink-0 border"
-                        style={{ backgroundColor: `${project.color}18` }}
-                      >
-                        {project.icon}
+              <li key={project.id}>
+                <div className="group flex items-center gap-1 rounded-lg hover:bg-muted/50">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/projects/${project.id}`)}
+                    className="flex min-h-14 flex-1 items-center gap-3 px-2 py-2 text-left min-w-0"
+                  >
+                    <ProjectMark icon={project.icon} color={project.color} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2">
+                        <span className="truncate text-[15px] font-medium text-foreground">{project.name}</span>
+                        {project.status === "archived" && (
+                          <span className="shrink-0 text-[12px] text-muted-foreground">Archived</span>
+                        )}
                       </span>
-                      <div className="min-w-0">
-                        <h3 className="text-base font-semibold text-foreground truncate">{project.name}</h3>
-                        <p className="text-xs text-muted-foreground line-clamp-2 mt-0.5">
-                          {project.description || "No description"}
-                        </p>
-                      </div>
-                    </div>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-11 w-11"
-                          onClick={(e) => e.stopPropagation()}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          aria-label={`Project actions for ${project.name}`}
-                        >
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+                      {project.description ? (
+                        <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
+                          {project.description}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="shrink-0 text-[12px] text-muted-foreground">{summary}</span>
+                  </button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-11 w-11 shrink-0"
+                        aria-label={`Project actions for ${project.name}`}
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setEditing(project);
+                          setDialogOpen(true);
+                        }}
+                      >
+                        Edit
+                      </DropdownMenuItem>
+                      {project.status === "active" && (
                         <DropdownMenuItem
-                          onClick={() => {
-                            setEditing(project);
-                            setDialogOpen(true);
+                          className="text-destructive"
+                          onClick={async () => {
+                            try {
+                              await archive(project.id);
+                              toast.success("Project archived");
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Could not archive");
+                            }
                           }}
                         >
-                          Edit
+                          Archive
                         </DropdownMenuItem>
-                        {project.status === "active" && (
-                          <DropdownMenuItem
-                            className="text-destructive"
-                            onClick={async () => {
-                              try {
-                                await archive(project.id);
-                                toast.success("Project archived");
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : "Could not archive");
-                              }
-                            }}
-                          >
-                            Archive
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-
-                  <div className="mt-4 space-y-2">
-                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span>
-                        <span className="font-mono-num font-semibold text-foreground">{project.doneTaskCount}</span>
-                        {" of "}
-                        <span className="font-mono-num font-semibold text-foreground">{total}</span>
-                        {" done"}
-                      </span>
-                      {project.workflowCount > 0 && (
-                        <span className="font-mono-num">{project.workflowCount} workflow{project.workflowCount === 1 ? "" : "s"}</span>
                       )}
-                    </div>
-                    <div className="flex h-1.5 rounded-full overflow-hidden bg-muted">
-                      {total === 0 ? (
-                        <div className="h-full w-full bg-muted" />
-                      ) : (
-                        steps.map((step) => {
-                          const count = project.statusCounts[step.status];
-                          if (count <= 0) return null;
-                          return (
-                            <div
-                              key={step.id}
-                              className={cn("h-full min-w-[2px]", step.bar)}
-                              style={{ flexGrow: count }}
-                              title={`${step.label}: ${count}`}
-                            />
-                          );
-                        })
-                      )}
-                    </div>
-                    <div className="grid grid-cols-5 gap-1">
-                      {steps.map((step) => (
-                        <div key={step.id} className="text-center p-1.5 bg-muted/50 rounded-md">
-                          <p className="text-sm font-mono-num font-bold text-foreground leading-none">
-                            {project.statusCounts[step.status]}
-                          </p>
-                          <p className="text-[9px] text-muted-foreground mt-1 truncate">{step.shortLabel}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                  {project.status === "archived" && (
-                    <p className={cn("mt-3 text-[10px] font-medium uppercase tracking-wide text-muted-foreground")}>
-                      Archived
-                    </p>
-                  )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
       <CreateProjectDialog
@@ -282,4 +224,17 @@ export default function ProjectsPage() {
       />
     </div>
   );
+}
+
+function projectSummary(project: ProjectWithStats): string {
+  const open = project.openTaskCount;
+  const done = project.doneTaskCount;
+  const bits: string[] = [];
+  if (open === 0 && done === 0) bits.push("No tasks");
+  else if (open === 0) bits.push("All done");
+  else bits.push(`${open} open`);
+  if (project.workflowCount > 0) {
+    bits.push(`${project.workflowCount} workflow${project.workflowCount === 1 ? "" : "s"}`);
+  }
+  return bits.join(", ");
 }

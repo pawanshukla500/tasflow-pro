@@ -46,6 +46,8 @@ export type UseTasksOptions = {
   boundedMax?: number;
   /** When set, only load tasks in this project (server-side filter). */
   projectId?: string | null;
+  /** Skip the network fetch. Used by the dev project preview. */
+  enabled?: boolean;
 };
 
 export function applyTaskStatus(
@@ -167,6 +169,7 @@ export function useTasks(options: UseTasksOptions = {}) {
   const query = useQuery({
     queryKey,
     queryFn: () => loadTasksCache(listOpts),
+    enabled: options.enabled !== false,
     // Project lists use a distinct key (projectId) so Board/My Tasks cannot bleed in.
     staleTime: 60_000,
     gcTime: 5 * 60_000,

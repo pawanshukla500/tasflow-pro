@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import ProjectDetailPage from "@/pages/ProjectDetailPage";
 import type { ProjectRow } from "@/lib/projects";
@@ -31,12 +31,16 @@ let currentProject: ProjectRow = { ...project };
 let currentTasks: TaskRow[] = [];
 let currentHasMore = false;
 
+const { updateProject } = vi.hoisted(() => ({
+  updateProject: vi.fn(async () => undefined),
+}));
+
 vi.mock("@/hooks/useProjects", () => ({
   useProject: () => ({
     project: currentProject,
     loading: false,
   }),
-  useProjectMutations: () => ({ update: vi.fn(), archive: vi.fn() }),
+  useProjectMutations: () => ({ update: updateProject, archive: vi.fn() }),
 }));
 
 vi.mock("@/hooks/useTasks", () => ({
@@ -74,6 +78,7 @@ vi.mock("@/integrations/supabase/client", () => ({
         eq: () => ({
           order: async () => ({ data: [], error: null }),
         }),
+        in: async () => ({ data: [], error: null }),
       }),
     }),
   },
@@ -157,9 +162,94 @@ describe("ProjectDetailPage", () => {
     currentHasMore = false;
     renderPage();
     const row = screen.getByTestId("project-metric-row");
-    expect(row).toHaveTextContent("Budget—");
-    expect(row).toHaveTextContent("Allocated—");
+    expect(row).toHaveTextContent("Budget —");
+    expect(row).toHaveTextContent("Allocated —");
+    expect(row).not.toHaveTextContent("Budget—");
     expect(row).not.toHaveTextContent("Budget Allocated Estimated 0h Logged 0h");
+  });
+
+  it("shows who is assigned, who assigned the work, and overdue tasks on overview", () => {
+    currentProject = { ...project };
+    currentHasMore = false;
+    currentTasks = [
+      task({
+        id: "mine",
+        title: "Consignments invoice",
+        status: "todo",
+        project_id: project.id,
+        due_date: "2020-01-01",
+        creator_name: "Meera Iyer",
+        assignees: [{ user_id: "u2", name: "Asha Rao" }],
+      }),
+    ];
+    renderPage("/projects/7ec222a8-99b2-4e62-b428-b6d585c8a7ef?view=overview");
+    expect(screen.getByTestId("project-overview")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("data-state", "active");
+    expect(screen.getAllByText("Asha Rao").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Meera Iyer/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Consignments invoice")).toBeInTheDocument();
+    expect(screen.getByTestId("workload-overdue")).toHaveTextContent("Consignments invoice");
+  });
+
+  it("lists project members without saving overview or members as the default view", () => {
+    updateProject.mockClear();
+    currentProject = { ...project };
+    currentHasMore = false;
+    currentTasks = [
+      task({
+        id: "mine",
+        title: "Consignments invoice",
+        status: "in_progress",
+        project_id: project.id,
+        creator_name: "Meera Iyer",
+        created_by: "u9",
+        assignees: [{ user_id: "u2", name: "Asha Rao" }],
+      }),
+    ];
+    renderPage("/projects/7ec222a8-99b2-4e62-b428-b6d585c8a7ef?view=members");
+    expect(screen.getByTestId("project-members")).toHaveTextContent("Asha Rao");
+    expect(screen.getByTestId("project-members")).toHaveTextContent("Meera Iyer");
+    expect(screen.getByTestId("project-members")).toHaveTextContent("Assigned 1");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Tasks" }));
+    expect(updateProject).toHaveBeenCalledTimes(1);
+    expect(updateProject).toHaveBeenCalledWith(project.id, { default_view: "list" });
+  });
+
+  it("shows the task list as a process, with the move between states written out", () => {
+    currentProject = { ...project };
+    currentHasMore = false;
+    currentTasks = [
+      task({ id: "mine", title: "Consignments invoice", status: "todo", project_id: project.id }),
+    ];
+    renderPage("/projects/7ec222a8-99b2-4e62-b428-b6d585c8a7ef?view=list");
+    expect(screen.getByRole("tab", { name: "Tasks" })).toHaveAttribute("data-state", "active");
+    expect(screen.getByText("Consignments invoice")).toBeInTheDocument();
+    expect(screen.getByText("Start work")).toBeInTheDocument();
+    expect(screen.getByText("Submit for review")).toBeInTheDocument();
+    expect(screen.getByText("Approve")).toBeInTheDocument();
+  });
+
+  it("opens a calendar day with the same assignee details as the task list", () => {
+    currentProject = { ...project };
+    currentHasMore = false;
+    currentTasks = [
+      task({
+        id: "mine",
+        title: "Consignments invoice",
+        status: "todo",
+        project_id: project.id,
+        due_date: "2026-12-14",
+        creator_name: "Meera Iyer",
+        assignees: [{ user_id: "u2", name: "Asha Rao" }],
+      }),
+    ];
+    renderPage("/projects/7ec222a8-99b2-4e62-b428-b6d585c8a7ef?view=calendar");
+    expect(screen.getByText("Due this day")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "14" }));
+    expect(screen.getAllByText("Consignments invoice").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Asha Rao/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Meera Iyer/).length).toBeGreaterThan(0);
   });
 
   it("does not show a partial hour total while more tasks are still loading", () => {
@@ -170,8 +260,8 @@ describe("ProjectDetailPage", () => {
     ];
     renderPage();
     const row = screen.getByTestId("project-metric-row");
-    expect(row).toHaveTextContent("Estimated…");
-    expect(row).toHaveTextContent("Logged…");
+    expect(row).toHaveTextContent("Estimated …");
+    expect(row).toHaveTextContent("Logged …");
     expect(row).not.toHaveTextContent("4h");
   });
 });

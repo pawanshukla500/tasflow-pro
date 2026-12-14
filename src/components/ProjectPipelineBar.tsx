@@ -65,7 +65,7 @@ export function ProjectPipelineBar({
         data-testid="project-pipeline-compact"
         className="flex flex-wrap items-center gap-x-3 gap-y-1 py-0.5"
       >
-        <span className={cn("text-[11px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded", HEALTH_STYLES[summary.health])}>
+        <span className={cn("text-[12px] font-medium px-1.5 py-0.5 rounded", HEALTH_STYLES[summary.health])}>
           {summary.healthLabel}
         </span>
         <p className="text-[12px] text-muted-foreground leading-none">
@@ -73,7 +73,7 @@ export function ProjectPipelineBar({
           {" of "}
           <span className="font-mono-num font-semibold text-foreground tabular-nums">{summary.total}</span>
           {summary.overdue > 0 && (
-            <span className="text-destructive font-medium"> · {summary.overdue} overdue</span>
+            <span className="text-destructive font-medium">, {summary.overdue} overdue</span>
           )}
         </p>
         <ProgressFill summary={summary} className="min-w-[4rem] flex-1 max-w-xs" />
@@ -85,7 +85,7 @@ export function ProjectPipelineBar({
     <div data-testid="project-pipeline-bar" className="rounded-xl border bg-background px-3 py-2.5 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className={cn("text-[11px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-md", HEALTH_STYLES[summary.health])}>
+          <span className={cn("text-[12px] font-medium px-2 py-0.5 rounded-md", HEALTH_STYLES[summary.health])}>
             {summary.healthLabel}
           </span>
           <p className="text-[13px] text-muted-foreground leading-[1.45]">
@@ -94,10 +94,10 @@ export function ProjectPipelineBar({
             <span className="font-mono-num font-semibold text-foreground tabular-nums">{summary.total}</span>
             {" done"}
             {summary.total > 0 && (
-              <span className="text-muted-foreground"> · {summary.percentComplete}%</span>
+              <span className="text-muted-foreground">, {summary.percentComplete}%</span>
             )}
             {summary.overdue > 0 && (
-              <span className="text-destructive font-medium"> · {summary.overdue} overdue</span>
+              <span className="text-destructive font-medium">, {summary.overdue} overdue</span>
             )}
           </p>
         </div>

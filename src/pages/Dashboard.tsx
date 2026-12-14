@@ -26,6 +26,10 @@ import { todayIST, formatDateIST, addDaysIST } from "@/lib/time";
 import { toast } from "sonner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { HomeKpiCard } from "@/components/HomeKpiCard";
+import { TaskWorkloadRow, WorkloadOverview } from "@/components/task/TaskPresentation";
+import { PROJECT_BOARD_COLUMNS, countTasksByStatus } from "@/lib/projectPipeline";
+import { TASK_STATUS_LABELS } from "@/lib/taskPermissions";
+import { TASK_PRIORITY_CHART_COLORS, TASK_STATUS_CHART_COLORS } from "@/lib/taskWorkload";
 import { cn } from "@/lib/utils";
 
 type Scope = "all" | "my_department" | "assigned_to_me" | "assigned_by_me";
@@ -91,21 +95,6 @@ const ChartTooltip = ({ active, payload, label }: { active?: boolean; payload?: 
   );
 };
 
-const statusLabels: Record<string, string> = {
-  todo: "To Do", in_progress: "In Progress", pending_review: "Pending Review", in_review: "In Review", done: "Done", blocked: "Blocked",
-};
-// Hex (not hsl strings) so badge backgrounds can append alpha like `${color}14`
-const statusColors: Record<string, string> = {
-  todo: "#94a3b8",
-  in_progress: "#0d9488",
-  pending_review: "#ea580c",
-  in_review: "#ea580c",
-  done: "#059669",
-  blocked: "#dc2626",
-};
-const priorityColors: Record<string, string> = {
-  critical: "#dc2626", high: "#ea580c", medium: "#0d9488", low: "#059669",
-};
 const workflowStatusStyle: Record<string, string> = {
   active: "bg-primary/10 text-primary",
   completed: "bg-success/10 text-success",
@@ -245,11 +234,17 @@ const Dashboard = () => {
     };
   }, [tasks, today]);
 
-  const statusData = useMemo(() =>
-    ["todo", "in_progress", "pending_review", "done", "blocked"]
-      .map(s => ({ key: s, name: statusLabels[s], value: tasks.filter(t => t.status === s || (s === "pending_review" && t.status === "in_review")).length, color: statusColors[s] }))
-      .filter(s => s.value > 0),
-  [tasks]);
+  const statusData = useMemo(() => {
+    const counts = countTasksByStatus(tasks);
+    return PROJECT_BOARD_COLUMNS
+      .map((col) => ({
+        key: col.status,
+        name: col.label,
+        value: counts[col.status],
+        color: TASK_STATUS_CHART_COLORS[col.status],
+      }))
+      .filter((s) => s.value > 0);
+  }, [tasks]);
 
   const kpis = [
     { label: "Due Today", value: dueTodayCount, icon: Clock, tone: "warning" as const, caption: `${dueTomorrow} due tomorrow`, spark: createdSpark, focus: "today" },
@@ -276,9 +271,23 @@ const Dashboard = () => {
   const getInitials = (name: string) => name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
 
   const handleExport = () => {
+    const cell = (value: string) => {
+      const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const csv = [
-      ["Title", "Status", "Priority", "Due Date", "Department"].join(","),
-      ...tasks.map(t => [`"${t.title}"`, statusLabels[t.status] || t.status, t.priority, t.due_date || "", t.department_name || ""].join(","))
+      ["Title", "Status", "Priority", "Due Date", "Project", "Assignees", "Assigned By", "Updated", "Department"].join(","),
+      ...tasks.map((t) => [
+        cell(t.title),
+        cell(TASK_STATUS_LABELS[t.status] || t.status),
+        cell(t.priority),
+        cell(t.due_date || ""),
+        cell(t.project_name || ""),
+        cell(t.assignees.map((a) => a.name).join("; ") || "Unassigned"),
+        cell(t.creator_name || ""),
+        t.updated_at || "",
+        cell(t.department_name || ""),
+      ].join(",")),
     ].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -402,6 +411,8 @@ const Dashboard = () => {
             />
           ))}
         </div>
+
+        <WorkloadOverview tasks={tasks} today={today} onOpenTask={setEditingTask} />
 
         {/* Analytics band */}
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 md:gap-4">
@@ -532,7 +543,7 @@ const Dashboard = () => {
                         <span className="text-[11px] font-mono-num text-muted-foreground shrink-0">
                           Stage {wf.current_stage_position}/{wf.total_stages || "?"}
                         </span>
-                        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: priorityColors[wf.priority] || priorityColors.medium }} title={`${wf.priority} priority`} />
+                        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: TASK_PRIORITY_CHART_COLORS[wf.priority] || TASK_PRIORITY_CHART_COLORS.medium }} title={`${wf.priority} priority`} />
                       </div>
                     </button>
                   );
@@ -560,38 +571,10 @@ const Dashboard = () => {
                 <p className="text-sm text-muted-foreground">All caught up — nothing pending</p>
               </div>
             ) : (
-              <div className="space-y-0.5 max-h-[290px] overflow-y-auto">
-                {ongoing.slice(0, 8).map(task => {
-                  const isOverdue = task.due_date && task.due_date < today;
-                  const isDueToday = task.due_date === today;
-                  return (
-                    <button key={task.id} type="button" onClick={() => setEditingTask(task)} className="flex w-full items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-muted/50 transition-colors duration-150 text-left min-h-11">
-                      <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: priorityColors[task.priority] || priorityColors.medium }} />
-                      <span className="flex-1 text-sm text-foreground truncate">
-                        {task.title}
-                      </span>
-                      <Badge variant="outline" className="text-[10px] shrink-0 hidden sm:inline-flex border-0 px-2" style={{ color: statusColors[task.status], background: `${statusColors[task.status]}14` }}>
-                        {statusLabels[task.status] || task.status}
-                      </Badge>
-                      {task.due_date && (
-                        <span className={cn(
-                          "text-[11px] shrink-0 font-mono-num inline-flex items-center gap-1",
-                          isOverdue ? "text-destructive font-semibold" : isDueToday ? "text-warning font-medium" : "text-muted-foreground",
-                        )}>
-                          {isOverdue && <AlertTriangle className="h-3 w-3" />}
-                          {formatDateIST(task.due_date)}
-                        </span>
-                      )}
-                      <div className="flex -space-x-1.5 shrink-0">
-                        {task.assignees.slice(0, 2).map(a => (
-                          <div key={a.user_id} className="w-6 h-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[9px] font-bold border-2 border-card" title={a.name}>
-                            {getInitials(a.name)}
-                          </div>
-                        ))}
-                      </div>
-                    </button>
-                  );
-                })}
+              <div className="space-y-0.5 max-h-[36rem] overflow-y-auto">
+                {ongoing.slice(0, 8).map(task => (
+                  <TaskWorkloadRow key={task.id} task={task} today={today} onOpen={() => setEditingTask(task)} />
+                ))}
                 {ongoing.length > 8 && (
                   <p className="text-[11px] text-muted-foreground text-center pt-2">+ {ongoing.length - 8} more in My Tasks</p>
                 )}
@@ -714,30 +697,7 @@ const Dashboard = () => {
           ) : (
             <div className="space-y-0.5">
               {tasks.slice(0, 8).map(task => (
-                <button key={task.id} type="button" onClick={() => setEditingTask(task)} className="flex w-full items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-muted/50 transition-colors duration-150 text-left min-h-11">
-                  <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: priorityColors[task.priority] || priorityColors.medium }} />
-                  <span className="flex-1 text-sm text-foreground truncate">
-                    {task.title}
-                  </span>
-                  <Badge variant="outline" className="text-[10px] shrink-0 border-0 px-2" style={{ color: statusColors[task.status], background: `${statusColors[task.status]}14` }}>
-                    {statusLabels[task.status] || task.status}
-                  </Badge>
-                  {task.due_date && (
-                    <span className={cn(
-                      "text-[11px] shrink-0 font-mono-num",
-                      task.due_date < today && task.status !== "done" ? "text-destructive font-medium" : task.due_date === today ? "text-warning" : "text-muted-foreground",
-                    )}>
-                      {formatDateIST(task.due_date)}
-                    </span>
-                  )}
-                  <div className="flex -space-x-1.5 shrink-0">
-                    {task.assignees.slice(0, 2).map(a => (
-                      <div key={a.user_id} className="w-6 h-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[9px] font-bold border-2 border-card">
-                        {getInitials(a.name)}
-                      </div>
-                    ))}
-                  </div>
-                </button>
+                <TaskWorkloadRow key={task.id} task={task} today={today} onOpen={() => setEditingTask(task)} />
               ))}
             </div>
           )}

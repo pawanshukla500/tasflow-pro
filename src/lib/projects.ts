@@ -1,6 +1,10 @@
-/** AppFlowy-style space: icon + color + default database view. */
+/** Saved on projects.default_view. Must match the database check constraint. */
 export const PROJECT_VIEWS = ["board", "list", "calendar", "workflows"] as const;
 export type ProjectView = (typeof PROJECT_VIEWS)[number];
+
+/** Project page tabs. Overview and Members are not stored as default_view. */
+export const PROJECT_TABS = ["overview", "list", "board", "calendar", "members", "workflows"] as const;
+export type ProjectTab = (typeof PROJECT_TABS)[number];
 
 export const PROJECT_STATUSES = ["active", "archived"] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
@@ -18,18 +22,8 @@ export const PROJECT_COLOR_PRESETS = [
   "#3b82f6",
 ] as const;
 
-export const PROJECT_ICON_PRESETS = [
-  "📁",
-  "🚀",
-  "🎯",
-  "🏗️",
-  "💡",
-  "📊",
-  "🛠️",
-  "🌟",
-  "📦",
-  "🧭",
-] as const;
+export const PROJECT_ICON_PRESETS = ["folder", "rocket", "target", "briefcase", "box", "compass"] as const;
+export type ProjectIconKey = (typeof PROJECT_ICON_PRESETS)[number];
 
 export type ProjectFlowMode = "parallel" | "sequential";
 
@@ -74,6 +68,10 @@ export interface ProjectWithStats extends ProjectRow {
 
 export function isProjectView(value: string | null | undefined): value is ProjectView {
   return !!value && (PROJECT_VIEWS as readonly string[]).includes(value);
+}
+
+export function isProjectTab(value: string | null | undefined): value is ProjectTab {
+  return !!value && (PROJECT_TABS as readonly string[]).includes(value);
 }
 
 export function projectProgress(done: number, total: number): number {

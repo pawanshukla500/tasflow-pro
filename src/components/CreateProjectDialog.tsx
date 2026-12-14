@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { isProjectIcon, ProjectMark } from "@/components/project/ProjectMark";
 import { cn } from "@/lib/utils";
 import {
   PROJECT_COLOR_PRESETS,
@@ -32,7 +33,7 @@ export function CreateProjectDialog({ open, onOpenChange, project, onSaved }: Cr
   const { create, update } = useProjectMutations();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [icon, setIcon] = useState("📁");
+  const [icon, setIcon] = useState("folder");
   const [color, setColor] = useState("#0D9488");
   const [departmentId, setDepartmentId] = useState("");
   const [defaultView, setDefaultView] = useState<ProjectView>("board");
@@ -49,7 +50,7 @@ export function CreateProjectDialog({ open, onOpenChange, project, onSaved }: Cr
     if (!open) return;
     setName(project?.name || "");
     setDescription(project?.description || "");
-    setIcon(project?.icon || "📁");
+    setIcon(isProjectIcon(project?.icon) ? project.icon : "folder");
     setColor(project?.color || "#0D9488");
     setDepartmentId(project?.department_id || "");
     setDefaultView(project?.default_view || "board");
@@ -133,18 +134,19 @@ export function CreateProjectDialog({ open, onOpenChange, project, onSaved }: Cr
           <div className="space-y-1.5">
             <Label>Icon</Label>
             <div className="flex flex-wrap gap-1.5">
-              {PROJECT_ICON_PRESETS.map((emoji) => (
+              {PROJECT_ICON_PRESETS.map((key) => (
                 <button
-                  key={emoji}
+                  key={key}
                   type="button"
-                  onClick={() => setIcon(emoji)}
+                  onClick={() => setIcon(key)}
                   className={cn(
-                    "h-9 w-9 rounded-lg border text-lg leading-none hover:bg-muted transition-colors",
-                    icon === emoji ? "border-primary ring-2 ring-primary/20 bg-primary/5" : "border-transparent bg-muted/50",
+                    "h-11 w-11 rounded-lg border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    icon === key ? "border-primary bg-primary/5" : "border-transparent bg-muted/50",
                   )}
-                  aria-label={`Icon ${emoji}`}
+                  aria-label={`${key} icon`}
+                  aria-pressed={icon === key}
                 >
-                  {emoji}
+                  <ProjectMark icon={key} color={color} className="mx-auto h-8 w-8" />
                 </button>
               ))}
             </div>

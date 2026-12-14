@@ -48,7 +48,7 @@ describe("projects replace inbox", () => {
     expect(page).not.toMatch(/%\} complete/);
     const board = readFileSync(resolve(root, "src/components/ProjectBoardView.tsx"), "utf8");
     expect(board).toContain("PROJECT_BOARD_COLUMNS");
-    expect(board).toContain("md:min-w-0");
+    expect(board).toContain("taskProcessTransition");
     expect(board).toContain("onDrop");
   });
 });
