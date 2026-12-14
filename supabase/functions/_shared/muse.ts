@@ -11,8 +11,9 @@ export function getMetaModelApiKey(): string | null {
 }
 
 /**
- * Muse Spark always reasons, and reasoning shares `max_completion_tokens` with the answer.
- * A small budget is spent on thinking and `message.content` comes back empty.
+ * Muse Spark reasons before it writes. That reasoning is private and is not returned
+ * to external callers, but it still spends the completion budget. A small budget
+ * finishes during reasoning and `message.content` comes back empty.
  */
 export function completionBudget(answerTokens?: number): number {
   const answer = answerTokens ?? 800;
@@ -45,6 +46,7 @@ async function complete(options: {
       model: MUSE_MODEL,
       reasoning_effort: options.reasoningEffort,
       max_completion_tokens: options.maxCompletionTokens,
+      max_tokens: options.maxCompletionTokens,
       messages: [
         { role: "system", content: options.system },
         { role: "user", content: options.user },
@@ -68,6 +70,11 @@ async function complete(options: {
   const data = await response.json();
   const message = readMuseMessage(data);
   const model = typeof data?.model === "string" && data.model ? data.model : MUSE_MODEL;
+  if (!message.text) {
+    const usage = data?.usage?.completion_tokens_details;
+    const reasoningTokens = typeof usage?.reasoning_tokens === "number" ? usage.reasoning_tokens : "unknown";
+    console.error(`Muse Spark empty content finish=${message.finishReason || "none"} reasoning_tokens=${reasoningTokens}`);
+  }
   return { ...message, model };
 }
 
@@ -93,7 +100,7 @@ export async function museJson(options: {
 
   const first = await complete({
     ...shared,
-    reasoningEffort: "low",
+    reasoningEffort: "minimal",
     maxCompletionTokens: completionBudget(options.maxCompletionTokens),
   });
   if (first.text) return { text: first.text, model: first.model };
@@ -101,7 +108,7 @@ export async function museJson(options: {
 
   const second = await complete({
     ...shared,
-    reasoningEffort: "minimal",
+    reasoningEffort: "low",
     maxCompletionTokens: Math.max(completionBudget(options.maxCompletionTokens), 4096),
   });
   if (second.text) return { text: second.text, model: second.model };
