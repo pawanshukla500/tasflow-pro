@@ -133,49 +133,52 @@ export function useTaskDiscussion(
           avatarUrl: authors.get(currentUserId)?.avatarUrl ?? null,
         });
       }
-      const attachments = new Map<string, DiscussionAttachment[]>();
-      if (nextMode === "full") {
-        const files = await supabase
-          .from("task_attachments")
-          .select("id, comment_id, file_name, file_url, mime_type, size_bytes")
-          .eq("task_id", taskId)
-          .not("comment_id", "is", null);
-        if (!files.error) {
-          for (const file of files.data || []) {
-            if (!file.comment_id) continue;
-            const list = attachments.get(file.comment_id) || [];
-            list.push({
-              id: file.id,
-              fileName: file.file_name,
-              fileUrl: file.file_url,
-              mimeType: file.mime_type,
-              sizeBytes: file.size_bytes,
-            });
-            attachments.set(file.comment_id, list);
-          }
-        }
-      }
-
-      let people: DiscussionParticipant[] | null = null;
-      if (nextMode === "full") {
-        const listed = await supabase.rpc("list_task_discussion_participants", { _task_id: taskId });
-        if (!listed.error && listed.data) {
-          people = listed.data.map((person) => ({
-            id: person.id,
-            name: person.name,
-            avatarUrl: person.avatar_url,
-          }));
-        }
-      }
-
       if (cancelled) return;
       rememberAuthors(authors);
       modeRef.current = nextMode;
       setMode(nextMode);
-      setComments(rows.map((row) => mapCommentRow(row, authors, attachments.get(row.id) || [])));
-      const source = people ?? fallbackRef.current;
-      setParticipants(dedupeParticipants(source).filter((person) => person.id !== currentUserId));
+      setComments(rows.map((row) => mapCommentRow(row, authors, [])));
+      setParticipants(dedupeParticipants(fallbackRef.current).filter((person) => person.id !== currentUserId));
       setLoading(false);
+
+      if (nextMode !== "full" || cancelled) return;
+
+      const attachments = new Map<string, DiscussionAttachment[]>();
+      const files = await supabase
+        .from("task_attachments")
+        .select("id, comment_id, file_name, file_url, mime_type, size_bytes")
+        .eq("task_id", taskId)
+        .not("comment_id", "is", null);
+      if (!files.error) {
+        for (const file of files.data || []) {
+          if (!file.comment_id) continue;
+          const list = attachments.get(file.comment_id) || [];
+          list.push({
+            id: file.id,
+            fileName: file.file_name,
+            fileUrl: file.file_url,
+            mimeType: file.mime_type,
+            sizeBytes: file.size_bytes,
+          });
+          attachments.set(file.comment_id, list);
+        }
+        if (!cancelled) {
+          setComments((current) => current.map((comment) => {
+            const filesForComment = attachments.get(comment.id);
+            if (!filesForComment || filesForComment.length === 0) return comment;
+            return { ...comment, attachments: filesForComment };
+          }));
+        }
+      }
+
+      const listed = await supabase.rpc("list_task_discussion_participants", { _task_id: taskId });
+      if (!cancelled && !listed.error && listed.data) {
+        setParticipants(dedupeParticipants(listed.data.map((person) => ({
+          id: person.id,
+          name: person.name,
+          avatarUrl: person.avatar_url,
+        }))).filter((person) => person.id !== currentUserId));
+      }
     })().catch((err: unknown) => {
       if (cancelled) return;
       setError(err instanceof Error ? err.message : "Couldn't load the discussion");

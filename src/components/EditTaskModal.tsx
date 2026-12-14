@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { format } from "date-fns";
-import { X, CalendarIcon, ShieldCheck, Send, CheckCircle, XCircle, Clock, Sparkles, Loader2 } from "lucide-react";
+import { X, CalendarIcon, ShieldCheck, Send, CheckCircle, XCircle, Clock, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -394,8 +394,8 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
                       disabled={aiBusy !== null}
                       onClick={() => void runAssist("description")}
                     >
-                      {aiBusy === "description" ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
-                      Improve
+                      {aiBusy === "description" ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+                      Improve writing
                     </Button>
                     <Button
                       type="button"
@@ -405,7 +405,7 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
                       disabled={aiBusy !== null}
                       onClick={() => void runAssist("subtasks")}
                     >
-                      {aiBusy === "subtasks" ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
+                      {aiBusy === "subtasks" ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
                       Suggest subtasks
                     </Button>
                   </div>
@@ -420,8 +420,8 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
                     excludeTaskId={task.id}
                     disabled={aiBusy === "description"}
                   />
-                  <p className="text-[10px] leading-snug text-muted-foreground">
-                    Improve and subtask suggestions use Muse Spark. That text may be used to improve Meta models.
+                  <p className="text-[12px] leading-snug text-muted-foreground">
+                    Writing help may be used to train Meta models.
                   </p>
                 </>
               ) : (
