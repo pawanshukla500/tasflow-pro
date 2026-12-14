@@ -5,7 +5,7 @@ import {
 } from "recharts";
 import {
   Clock, AlertTriangle, Loader2, CheckCircle2, Target, Users, Download, Plus,
-  Sparkles, TrendingUp, TrendingDown, GitBranch, ArrowRight, Activity, ListTodo,
+  TrendingUp, TrendingDown, GitBranch, Activity, ListTodo,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
@@ -26,10 +26,10 @@ import { todayIST, formatDateIST, addDaysIST } from "@/lib/time";
 import { toast } from "sonner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { HomeKpiCard } from "@/components/HomeKpiCard";
-import { TaskWorkloadRow, WorkloadOverview } from "@/components/task/TaskPresentation";
+import { TaskPriorityBadge, TaskStatusBadge, TaskWorkloadRow, WorkloadOverview } from "@/components/task/TaskPresentation";
 import { PROJECT_BOARD_COLUMNS, countTasksByStatus } from "@/lib/projectPipeline";
 import { TASK_STATUS_LABELS } from "@/lib/taskPermissions";
-import { TASK_PRIORITY_CHART_COLORS, TASK_STATUS_CHART_COLORS } from "@/lib/taskWorkload";
+import { TASK_STATUS_CHART_COLORS } from "@/lib/taskWorkload";
 import { cn } from "@/lib/utils";
 
 type Scope = "all" | "my_department" | "assigned_to_me" | "assigned_by_me";
@@ -47,23 +47,7 @@ interface WorkflowRow {
 const istDateOf = (ts: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(ts));
 
-/** Tiny inline sparkline (SVG) for KPI cards. */
-const Sparkline = ({ points, className = "" }: { points: number[]; className?: string }) => {
-  if (points.length < 2) return null;
-  const max = Math.max(...points, 1);
-  const w = 72, h = 24;
-  const step = w / (points.length - 1);
-  const d = points
-    .map((v, i) => `${i === 0 ? "M" : "L"}${(i * step).toFixed(1)},${(h - (v / max) * (h - 3) - 1.5).toFixed(1)}`)
-    .join(" ");
-  return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className={className} aria-hidden>
-      <path d={d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" opacity="0.7" />
-    </svg>
-  );
-};
-
-/** ▲ / ▼ percentage chip comparing two values. */
+/** Percentage change between two counts. */
 const TrendChip = ({ current, previous, invert = false }: { current: number; previous: number; invert?: boolean }) => {
   if (previous === 0 && current === 0) return null;
   const pct = previous === 0 ? 100 : Math.round(((current - previous) / previous) * 100);
@@ -201,7 +185,7 @@ const Dashboard = () => {
   const doneCount = tasks.filter(t => t.status === "done").length;
 
   // last 14 IST days of activity, plus week-over-week completion trend
-  const { activitySeries, createdSpark, completedSpark, completedThisWeek, completedLastWeek } = useMemo(() => {
+  const { activitySeries, completedThisWeek, completedLastWeek } = useMemo(() => {
     const days: string[] = [];
     for (let i = 13; i >= 0; i--) {
       days.push(addDaysIST(today, -i));
@@ -227,8 +211,6 @@ const Dashboard = () => {
     const sum = (ds: string[], m: Map<string, number>) => ds.reduce((a, d) => a + (m.get(d) || 0), 0);
     return {
       activitySeries: series,
-      createdSpark: last7.map(d => createdBy.get(d) || 0),
-      completedSpark: last7.map(d => completedBy.get(d) || 0),
       completedThisWeek: sum(last7, completedBy),
       completedLastWeek: sum(prev7, completedBy),
     };
@@ -247,10 +229,10 @@ const Dashboard = () => {
   }, [tasks]);
 
   const kpis = [
-    { label: "Due Today", value: dueTodayCount, icon: Clock, tone: "warning" as const, caption: `${dueTomorrow} due tomorrow`, spark: createdSpark, focus: "today" },
-    { label: "Overdue", value: overdueCount, icon: AlertTriangle, tone: "danger" as const, caption: overdueHigh > 0 ? `${overdueHigh} high priority` : "none high priority", spark: null, focus: "overdue" },
-    { label: "In Progress", value: inProgressCount, icon: Loader2, tone: "primary" as const, caption: `${inReviewCount} in review`, spark: createdSpark, focus: null },
-    { label: "Completed", value: doneCount, icon: CheckCircle2, tone: "success" as const, caption: `${completedThisWeek} this week`, spark: completedSpark, trend: { current: completedThisWeek, previous: completedLastWeek }, focus: "completed" },
+    { label: "Due Today", value: dueTodayCount, icon: Clock, tone: "warning" as const, caption: `${dueTomorrow} due tomorrow`, focus: "today" },
+    { label: "Overdue", value: overdueCount, icon: AlertTriangle, tone: "danger" as const, caption: overdueHigh > 0 ? `${overdueHigh} high priority` : "none high priority", focus: "overdue" },
+    { label: "In Progress", value: inProgressCount, icon: Loader2, tone: "primary" as const, caption: `${inReviewCount} in review`, focus: null },
+    { label: "Completed", value: doneCount, icon: CheckCircle2, tone: "success" as const, caption: `${completedThisWeek} this week`, trend: { current: completedThisWeek, previous: completedLastWeek }, focus: "completed" },
   ];
 
   const activeWorkflows = workflows.filter(w => w.status === "active");
@@ -326,12 +308,9 @@ const Dashboard = () => {
         <ScopeBanner scope={accessScope} departmentNames={deptNames} />
 
         {motivation && (
-          <p className="text-sm text-muted-foreground flex items-start gap-2 animate-fade-in border-l-2 border-primary/30 pl-3">
-            <Sparkles className="h-3.5 w-3.5 mt-0.5 shrink-0 text-primary/70" />
-            <span>
-              <span className="text-foreground/80">"{motivation.quote}"</span>
-              <span className="text-muted-foreground"> — {motivation.author}</span>
-            </span>
+          <p className="text-sm text-muted-foreground border-l-2 border-primary/30 pl-3">
+            <span className="text-foreground/80">"{motivation.quote}"</span>
+            <span> {motivation.author}</span>
           </p>
         )}
 
@@ -381,7 +360,54 @@ const Dashboard = () => {
           </span>
         </div>
 
-        {/* KPI strip — 21st.dev-inspired tone cards */}
+        <section aria-label="Pending tasks" className="rounded-xl border border-border/80 bg-card px-3 py-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-foreground">Pending tasks</h2>
+            <span className="text-xs text-muted-foreground tabular-nums">{ongoing.length}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ml-auto h-8 px-2 text-xs text-muted-foreground"
+              onClick={() => navigate("/my-tasks")}
+            >
+              My Tasks
+            </Button>
+          </div>
+          {ongoing.length === 0 ? (
+            <p className="pb-1 text-sm text-muted-foreground">Nothing pending</p>
+          ) : (
+            <ul>
+              {ongoing.slice(0, 3).map((task) => {
+                const names = task.assignees.map((person) => person.name).join(", ") || "Unassigned";
+                const overdue = Boolean(task.due_date && task.due_date < today && task.status !== "done");
+                return (
+                  <li key={task.id}>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTask(task)}
+                      className="flex w-full min-h-11 items-center gap-2 rounded-md px-1 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{task.title}</span>
+                      <TaskStatusBadge status={task.status} />
+                      <span className="hidden max-w-[9rem] truncate text-xs text-muted-foreground sm:inline">{names}</span>
+                      <TaskPriorityBadge priority={task.priority} />
+                      {task.due_date ? (
+                        <span className={cn("shrink-0 text-xs tabular-nums", overdue ? "font-medium text-destructive" : "text-muted-foreground")}>
+                          {formatDateIST(task.due_date.slice(0, 10))}
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+              {ongoing.length > 3 && (
+                <li className="px-1 pb-1 text-xs text-muted-foreground">{ongoing.length - 3} more in My Tasks</li>
+              )}
+            </ul>
+          )}
+        </section>
+
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
           {kpis.map(kpi => (
             <HomeKpiCard
@@ -395,17 +421,6 @@ const Dashboard = () => {
               trendSlot={
                 kpi.trend ? (
                   <TrendChip current={kpi.trend.current} previous={kpi.trend.previous} />
-                ) : kpi.spark ? (
-                  <Sparkline
-                    points={kpi.spark}
-                    className={
-                      kpi.tone === "success" ? "text-success" :
-                      kpi.tone === "warning" ? "text-warning" :
-                      kpi.tone === "danger" ? "text-destructive" :
-                      kpi.tone === "primary" ? "text-primary" :
-                      "text-muted-foreground"
-                    }
-                  />
                 ) : null
               }
             />
@@ -498,9 +513,7 @@ const Dashboard = () => {
           </div>
         </div>
 
-        {/* Workflows + pending */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 md:gap-4">
-          <div className="card-premium p-4 sm:p-5">
+        <div className="card-premium p-4 sm:p-5">
             <div className="flex items-center justify-between mb-3">
               <div>
                 <p className="section-label">Active projects</p>
@@ -509,7 +522,7 @@ const Dashboard = () => {
                 </h2>
               </div>
               <Button variant="ghost" size="sm" className="h-11 cursor-pointer text-xs text-muted-foreground hover:text-primary" onClick={() => navigate("/workflows")}>
-                View all<ArrowRight className="h-3 w-3 ml-1" />
+                View all
               </Button>
             </div>
             {activeWorkflows.length === 0 ? (
@@ -543,44 +556,13 @@ const Dashboard = () => {
                         <span className="text-[11px] font-mono-num text-muted-foreground shrink-0">
                           Stage {wf.current_stage_position}/{wf.total_stages || "?"}
                         </span>
-                        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: TASK_PRIORITY_CHART_COLORS[wf.priority] || TASK_PRIORITY_CHART_COLORS.medium }} title={`${wf.priority} priority`} />
+                        <span className="text-[11px] capitalize text-muted-foreground shrink-0">{wf.priority}</span>
                       </div>
                     </button>
                   );
                 })}
               </div>
             )}
-          </div>
-
-          <div className="card-premium p-4 sm:p-5">
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <p className="section-label">Needs attention</p>
-                <h2 className="text-base font-semibold text-foreground mt-0.5 flex items-center gap-1.5">
-                  <Clock className="h-4 w-4 text-warning" />Pending Tasks
-                  {ongoing.length > 0 && <Badge variant="secondary" className="font-mono-num text-[10px] ml-1">{ongoing.length}</Badge>}
-                </h2>
-              </div>
-              <Button variant="ghost" size="sm" className="cursor-pointer text-xs text-muted-foreground hover:text-primary" onClick={() => navigate("/my-tasks")}>
-                My Tasks<ArrowRight className="h-3 w-3 ml-1" />
-              </Button>
-            </div>
-            {ongoing.length === 0 ? (
-              <div className="py-8 text-center">
-                <CheckCircle2 className="h-8 w-8 text-success/50 mx-auto mb-2" />
-                <p className="text-sm text-muted-foreground">All caught up — nothing pending</p>
-              </div>
-            ) : (
-              <div className="space-y-0.5 max-h-[36rem] overflow-y-auto">
-                {ongoing.slice(0, 8).map(task => (
-                  <TaskWorkloadRow key={task.id} task={task} today={today} onOpen={() => setEditingTask(task)} />
-                ))}
-                {ongoing.length > 8 && (
-                  <p className="text-[11px] text-muted-foreground text-center pt-2">+ {ongoing.length - 8} more in My Tasks</p>
-                )}
-              </div>
-            )}
-          </div>
         </div>
 
         {showLeadershipPanels && (

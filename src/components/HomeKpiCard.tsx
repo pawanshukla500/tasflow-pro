@@ -56,7 +56,7 @@ export function HomeKpiCard({
 }: HomeKpiCardProps) {
   const t = toneMap[tone];
   const classNameAll = cn(
-    "relative overflow-hidden rounded-2xl border border-border/80 bg-card p-4 text-left shadow-sm transition-shadow duration-200",
+    "relative overflow-hidden rounded-xl border border-border/80 bg-card px-3 py-2.5 text-left shadow-sm transition-shadow duration-200",
     onClick && "cursor-pointer hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
     className,
   );
@@ -69,7 +69,7 @@ export function HomeKpiCard({
         </div>
         {trendSlot}
       </div>
-      <p className={cn("text-stat text-2xl sm:text-3xl mt-3 leading-none pl-2", t.value)}>
+      <p className={cn("text-stat text-2xl mt-2 leading-none pl-2", t.value)}>
         <CountUp value={value} />
       </p>
       <p className="text-xs font-medium text-foreground/80 mt-2 pl-2">{label}</p>
