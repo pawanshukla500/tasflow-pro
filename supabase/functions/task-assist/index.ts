@@ -109,6 +109,7 @@ Deno.serve(async (req) => {
     return json({ message, model: model || MUSE_MODEL });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Task assist failed";
+    console.error(`task-assist failed: ${message.slice(0, 300)}`);
     const status = message === "Not authenticated" || message === "Missing auth" ? 401 : 500;
     return json({ error: message }, status);
   }
