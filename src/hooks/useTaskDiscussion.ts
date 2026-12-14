@@ -163,7 +163,11 @@ export function useTaskDiscussion(
           attachments.set(file.comment_id, list);
         }
         if (!cancelled) {
-          setComments(rows.map((row) => mapCommentRow(row, authors, attachments.get(row.id) || [])));
+          setComments((current) => current.map((comment) => {
+            const filesForComment = attachments.get(comment.id);
+            if (!filesForComment || filesForComment.length === 0) return comment;
+            return { ...comment, attachments: filesForComment };
+          }));
         }
       }
 
