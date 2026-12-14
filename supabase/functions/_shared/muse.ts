@@ -46,7 +46,6 @@ async function complete(options: {
       model: MUSE_MODEL,
       reasoning_effort: options.reasoningEffort,
       max_completion_tokens: options.maxCompletionTokens,
-      max_tokens: options.maxCompletionTokens,
       messages: [
         { role: "system", content: options.system },
         { role: "user", content: options.user },
