@@ -10,6 +10,7 @@ const SYSTEM = [
   "You help a team write clearer task text.",
   "Use only facts present in the input. Do not invent deadlines, owners, numbers, or decisions.",
   "Keep the writer's language. Be concise.",
+  "Return only the JSON object described by the schema.",
 ].join(" ");
 
 function clip(value: unknown, max: number): string {
@@ -100,7 +101,7 @@ Deno.serve(async (req) => {
         required: ["message"],
         additionalProperties: false,
       },
-      maxCompletionTokens: 300,
+      maxCompletionTokens: 500,
     });
     const parsed = JSON.parse(text) as { message?: string };
     const message = clip(parsed.message, 500);
