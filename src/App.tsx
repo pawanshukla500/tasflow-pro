@@ -111,6 +111,9 @@ const AppRoutes = () => (
         {DevWorkloadPreview && (
           <Route path="/__dev__/workload" element={<DevWorkloadPreview />} />
         )}
+        {import.meta.env.DEV && (
+          <Route path="/__dev__/project" element={<ProjectDetailPage />} />
+        )}
         <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/my-tasks" element={<MyTasks />} />

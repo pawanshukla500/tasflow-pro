@@ -336,7 +336,7 @@ const MyTasks = () => {
             {task.project_name && (
               <>
                 <span className="opacity-30">·</span>
-                <span className="truncate max-w-[140px]">{task.project_icon ? `${task.project_icon} ` : ""}{task.project_name}</span>
+                <span className="truncate max-w-[140px]">{task.project_name}</span>
               </>
             )}
             {hours && (

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Plus, Calendar as CalendarIcon, LayoutGrid, List, GitBranch, ChevronLeft,
-  Archive, Pencil, LayoutDashboard, Users,
+  Archive, Pencil, LayoutDashboard, Users, ArrowDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -27,47 +27,58 @@ import { supabase } from "@/integrations/supabase/client";
 import { useProjectSections } from "@/hooks/useProjectSections";
 import { firstIncompleteSectionId } from "@/lib/projectLookup";
 import { filterTasksForProject, formatHours, projectMetricChips, sumProjectTaskHours } from "@/lib/projectBudget";
-import { isProjectTab, isProjectView, type ProjectTab } from "@/lib/projects";
+import { isProjectTab, isProjectView, type ProjectRow, type ProjectTab } from "@/lib/projects";
 import { TaskCalendarChip, TaskMetaLine, WorkloadOverview } from "@/components/task/TaskPresentation";
+import { ProjectMark } from "@/components/project/ProjectMark";
 import { ProjectMembersPanel } from "@/components/project/ProjectMembersPanel";
+import { WorkflowProcessList, type WorkflowProcessStage } from "@/components/project/WorkflowProcessList";
 import {
   PROJECT_BOARD_COLUMNS,
   isIncompleteOverdue,
   summarizeProjectPipeline,
   taskMatchesStatus,
+  taskProcessTransition,
   type ProjectPipelineStatus,
 } from "@/lib/projectPipeline";
-import { formatDateIST, todayIST } from "@/lib/time";
+import { addDaysIST, formatDateIST, todayIST } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 
 const TAB_CLASS =
-  "min-h-11 rounded-lg px-3 text-[13px] font-semibold text-muted-foreground shadow-none gap-1.5 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-sm";
+  "min-h-11 rounded-none border-b-2 border-transparent bg-transparent px-3 text-[13px] font-medium text-muted-foreground shadow-none gap-1.5 data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none";
 
 export default function ProjectDetailPage() {
-  const { id } = useParams<{ id: string }>();
+  const { id: routeId } = useParams<{ id: string }>();
+  const fixture = import.meta.env.DEV && window.location.pathname.startsWith("/__dev__/project");
+  const id = fixture ? "preview" : routeId;
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { project, loading: projectLoading } = useProject(id);
+  const remoteProject = useProject(fixture ? undefined : id);
   const {
-    tasks: projectTasks,
+    tasks: remoteTasks,
     loading: tasksLoading,
     loadingMore,
     hasMore,
     loadMore,
     updateTaskStatus,
   } = useTasks({
-    projectId: id,
+    projectId: fixture ? null : id,
     boundedMax: 800,
+    enabled: !fixture,
   });
   const { update, archive } = useProjectMutations();
-  const { sections } = useProjectSections(id);
+  const { sections } = useProjectSections(fixture ? undefined : id);
+  const fixtureBundle = fixture ? buildProjectFixture() : null;
+  const project = fixtureBundle?.project ?? remoteProject.project;
+  const projectLoading = fixture ? false : remoteProject.loading;
+  const projectTasks = fixtureBundle?.tasks ?? remoteTasks;
   const [showCreate, setShowCreate] = useState(false);
   const [createStatus, setCreateStatus] = useState("todo");
   const [editingTask, setEditingTask] = useState<TaskRow | null>(null);
   const [editProjectOpen, setEditProjectOpen] = useState(false);
   const [month, setMonth] = useState(() => new Date());
+  const [selectedDate, setSelectedDate] = useState(() => todayIST());
   const [focusStatus, setFocusStatus] = useState<ProjectPipelineStatus | null>(null);
   const columnRefs = useRef<Partial<Record<ProjectPipelineStatus, HTMLElement | null>>>({});
 
@@ -80,7 +91,7 @@ export default function ProjectDetailPage() {
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("view", next);
     setSearchParams(nextParams, { replace: true });
-    if (options?.persist === false || !isProjectView(next)) return;
+    if (fixture || options?.persist === false || !isProjectView(next)) return;
     if (project && project.default_view !== next) {
       void update(project.id, { default_view: next }).catch(() => {});
     }
@@ -94,7 +105,7 @@ export default function ProjectDetailPage() {
     }
   }, [project?.default_view, viewParam, searchParams, setSearchParams]);
 
-  const { data: workflows } = useQuery({
+  const { data: remoteWorkflows } = useQuery({
     queryKey: ["project-workflows", id],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -105,8 +116,24 @@ export default function ProjectDetailPage() {
       if (error) throw error;
       return data || [];
     },
-    enabled: !!id,
+    enabled: !!id && !fixture,
   });
+
+  const workflows = fixtureBundle?.workflows ?? remoteWorkflows;
+  const workflowIds = (workflows || []).map((workflow) => workflow.id);
+  const { data: remoteStages } = useQuery({
+    queryKey: ["project-workflow-stages", workflowIds],
+    enabled: !fixture && view === "workflows" && workflowIds.length > 0,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("workflow_stages")
+        .select("id, workflow_id, position, name, status, tat_hours, is_decision, yes_next_position, no_next_position, is_terminal, outcome_label")
+        .in("workflow_id", workflowIds);
+      if (error) throw error;
+      return (data || []) as WorkflowProcessStage[];
+    },
+  });
+  const workflowStages = fixtureBundle?.stages ?? remoteStages;
 
   const pipeline = useMemo(
     () => summarizeProjectPipeline(id ? filterTasksForProject(projectTasks, id) : []),
@@ -182,12 +209,17 @@ export default function ProjectDetailPage() {
   const firstDay = new Date(year, monthIndex, 1).getDay();
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
   const days: (number | null)[] = [...Array(firstDay).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)];
-  const showPipeline = view === "board" || view === "list";
+  const showPipeline = view === "board";
   const showSections = view === "board" || view === "list";
   const description = project.description?.trim() || "";
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-background page-enter">
+      {fixture && (
+        <p className="bg-muted px-4 py-2 text-[12px] text-muted-foreground">
+          Local preview of the project workspace. Nothing here is saved.
+        </p>
+      )}
       <header className="sticky top-0 z-20 shrink-0 bg-background/95 backdrop-blur-sm border-b">
         <div className="px-4 md:px-6 pt-3 pb-0">
           <Breadcrumb>
@@ -206,41 +238,28 @@ export default function ProjectDetailPage() {
 
           <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 py-2.5">
             <div className="min-w-0 space-y-2">
-              <h1 className="flex items-center gap-2.5 min-w-0 text-[22px] md:text-2xl font-semibold tracking-tight leading-[1.3] text-foreground">
-                <span
-                  className="h-9 w-9 rounded-lg flex items-center justify-center text-lg shrink-0 border bg-muted/40"
-                  style={{ backgroundColor: `${project.color}14` }}
-                >
-                  {project.icon}
-                </span>
+              <h1 className="flex items-center gap-2.5 min-w-0 text-[22px] md:text-2xl font-semibold leading-[1.3] text-foreground">
+                <ProjectMark icon={project.icon} color={project.color} />
                 <span className="truncate">{project.name}</span>
               </h1>
               {description ? (
                 <p className="text-[13px] leading-[1.45] text-muted-foreground max-w-2xl line-clamp-2">{description}</p>
               ) : null}
-              <div className="flex flex-wrap items-center gap-1.5" data-testid="project-metric-row">
+              <p className="flex flex-wrap gap-x-5 gap-y-1 text-[13px]" data-testid="project-metric-row">
                 {metrics.map((chip) => (
-                  <div
-                    key={chip.label}
-                    className="inline-flex flex-col justify-center rounded-md border bg-background px-2 py-1 min-w-[4.75rem]"
-                  >
-                    <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground leading-none">
-                      {chip.label}
-                    </span>
-                    <span className="text-[13px] font-semibold font-mono-num tabular-nums leading-tight mt-1">
-                      {chip.value}
-                    </span>
-                  </div>
+                  <span key={chip.label} className="inline-flex items-baseline gap-1.5">
+                    <span className="text-muted-foreground">{chip.label}</span>
+                    {" "}
+                    <span className="font-mono-num font-semibold text-foreground">{chip.value}</span>
+                  </span>
                 ))}
                 {project.due_date && (
-                  <div className="inline-flex flex-col justify-center rounded-md border bg-background px-2 py-1 min-w-[4.75rem]">
-                    <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground leading-none">Due</span>
-                    <span className="text-[13px] font-semibold font-mono-num tabular-nums leading-tight mt-1">
-                      {formatDateIST(project.due_date)}
-                    </span>
-                  </div>
+                  <span>
+                    <span>Due </span>
+                    <span className="font-mono-num font-semibold text-foreground">{formatDateIST(project.due_date)}</span>
+                  </span>
                 )}
-              </div>
+              </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap shrink-0">
               <Button variant="outline" size="sm" className="h-11" onClick={() => setEditProjectOpen(true)}>
@@ -278,8 +297,8 @@ export default function ProjectDetailPage() {
           </div>
         </div>
 
-        <Tabs value={view} onValueChange={(v) => { if (isProjectTab(v)) setView(v); }} className="px-4 md:px-6 pb-3">
-          <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl bg-muted/70 p-1">
+        <Tabs value={view} onValueChange={(v) => { if (isProjectTab(v)) setView(v); }} className="px-4 md:px-6">
+          <TabsList className="h-auto w-full justify-start gap-0 overflow-x-auto rounded-none bg-transparent p-0">
             <TabsTrigger value="overview" className={TAB_CLASS}>
               <LayoutDashboard className="h-3.5 w-3.5" aria-hidden />Overview
             </TabsTrigger>
@@ -337,6 +356,7 @@ export default function ProjectDetailPage() {
             }}
             onOpenTask={setEditingTask}
             onMoveTask={updateTaskStatus}
+            onFocusStatus={setFocusStatus}
           />
         ) : view === "overview" ? (
           <div className="flex-1 overflow-auto min-h-0 pb-2" data-testid="project-overview">
@@ -345,25 +365,26 @@ export default function ProjectDetailPage() {
         ) : view === "members" ? (
           <ProjectMembersPanel tasks={scopedTasks} ownerId={project.created_by} today={today} />
         ) : view === "list" ? (
-          <div className="flex-1 overflow-auto min-h-0 space-y-2 pb-1">
+          <div className="w-full max-w-3xl flex-1 overflow-auto min-h-0 pb-8">
             {scopedTasks.length === 0 ? (
               <p className="text-[13px] text-muted-foreground text-center py-10">No tasks in this project yet.</p>
             ) : (
-              PROJECT_BOARD_COLUMNS.map((col) => {
+              PROJECT_BOARD_COLUMNS.map((col, index) => {
                 const colTasks = scopedTasks.filter((t) => taskMatchesStatus(t.status, col.status));
                 const isFocused = focusStatus === col.status;
+                const next = PROJECT_BOARD_COLUMNS[index + 1];
+                const transition = taskProcessTransition(col.status);
                 return (
+                  <div key={col.status}>
                   <section
-                    key={col.status}
                     id={`project-step-${col.status}`}
                     className={cn(
-                      "bg-background rounded-xl border overflow-hidden",
-                      isFocused && cn("ring-2", col.ring),
+                      "rounded-2xl border bg-card overflow-hidden",
+                      isFocused && "border-foreground/30",
                     )}
                   >
                     <header className="flex items-center gap-2 px-4 py-2 border-b">
-                      <span className={cn("h-2 w-2 rounded-full", col.accent)} aria-hidden />
-                      <h2 className="text-[13px] font-semibold leading-tight flex-1">{col.label}</h2>
+                      <h2 className="text-[15px] font-semibold leading-tight flex-1">{col.label}</h2>
                       <span className="text-[12px] font-mono-num text-muted-foreground tabular-nums">{colTasks.length}</span>
                     </header>
                     {colTasks.length === 0 ? (
@@ -398,12 +419,23 @@ export default function ProjectDetailPage() {
                       </div>
                     )}
                   </section>
+                  {next && transition && (
+                    <div className="flex items-center gap-2 px-4 py-3 text-[12px] text-muted-foreground">
+                      <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      <span>
+                        {transition}
+                        <span className="text-foreground"> to {next.label}</span>
+                      </span>
+                    </div>
+                  )}
+                  </div>
                 );
               })
             )}
           </div>
         ) : view === "calendar" ? (
-          <div className="bg-background rounded-xl border overflow-auto flex-1 min-h-0">
+          <div className="flex flex-1 min-h-0 flex-col gap-4 overflow-hidden lg:flex-row">
+          <div className="bg-background rounded-2xl border overflow-auto flex-1 min-h-0">
             <div className="flex items-center justify-between px-3 py-2 border-b">
               <Button variant="ghost" size="icon" className="h-11 w-11" onClick={() => setMonth(new Date(year, monthIndex - 1, 1))} aria-label="Previous month">
                 <ChevronLeft className="h-4 w-4" />
@@ -424,16 +456,22 @@ export default function ProjectDetailPage() {
                 const dateStr = `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
                 const dayTasks = scopedTasks.filter((t) => t.due_date?.slice(0, 10) === dateStr);
                 const isToday = dateStr === today;
+                const isSelected = dateStr === selectedDate;
                 const hasOverdue = dayTasks.some((task) => isIncompleteOverdue(task, today));
                 return (
-                  <div key={i} className="min-h-[88px] border-b border-r p-1">
-                    <span className={cn(
-                      "text-[12px] inline-flex w-6 h-6 items-center justify-center rounded-full tabular-nums",
-                      isToday && "bg-primary text-primary-foreground font-semibold",
-                      !isToday && hasOverdue && "text-destructive font-semibold",
-                    )}>
+                  <div key={i} className={cn("min-h-[88px] border-b border-r p-1", isSelected && "bg-muted/40")}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDate(dateStr)}
+                      aria-pressed={isSelected}
+                      className={cn(
+                        "text-[12px] inline-flex w-7 h-7 items-center justify-center rounded-full tabular-nums",
+                        isToday && "bg-primary text-primary-foreground font-semibold",
+                        !isToday && hasOverdue && "text-destructive font-semibold",
+                      )}
+                    >
                       {day}
-                    </span>
+                    </button>
                     <div className="space-y-0.5 mt-0.5">
                       {dayTasks.slice(0, 3).map((t) => (
                         <TaskCalendarChip key={t.id} task={t} today={today} onClick={() => setEditingTask(t)} />
@@ -446,6 +484,28 @@ export default function ProjectDetailPage() {
                 );
               })}
             </div>
+          </div>
+          <aside className="flex max-h-56 w-full shrink-0 flex-col overflow-auto rounded-2xl border bg-card p-4 lg:max-h-none lg:w-72">
+            <p className="text-[13px] text-muted-foreground">Due this day</p>
+            <h2 className="mt-1 text-base font-semibold">{formatDateIST(selectedDate)}</h2>
+            <div className="mt-3 space-y-2">
+              {scopedTasks.filter((task) => task.due_date?.slice(0, 10) === selectedDate).length === 0 ? (
+                <p className="text-sm text-muted-foreground">Nothing due.</p>
+              ) : (
+                scopedTasks.filter((task) => task.due_date?.slice(0, 10) === selectedDate).map((task) => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => setEditingTask(task)}
+                    className="w-full min-h-11 rounded-xl px-1 py-2 text-left hover:bg-muted/50"
+                  >
+                    <span className="block text-sm font-medium truncate">{task.title}</span>
+                    <TaskMetaLine task={task} today={today} showProject={false} showStatus={false} />
+                  </button>
+                ))
+              )}
+            </div>
+          </aside>
           </div>
         ) : (
           <div className="flex-1 overflow-auto min-h-0" data-testid="project-workflows-view">
@@ -460,28 +520,12 @@ export default function ProjectDetailPage() {
                 </Button>
               </div>
             ) : (
-              <div className="space-y-2">
-                <div className="flex justify-end">
-                  <Button size="sm" className="h-11" onClick={() => navigate(`/workflows?project=${project.id}&raise=1`)}>
-                    <GitBranch className="h-3.5 w-3.5 mr-1.5" />Raise workflow
-                  </Button>
-                </div>
-                <div className="bg-background rounded-xl border divide-y">
-                  {(workflows || []).map((wf) => (
-                    <button
-                      key={wf.id}
-                      type="button"
-                      className="w-full min-h-11 px-4 py-3 text-left hover:bg-muted/40"
-                      onClick={() => navigate(`/workflows?project=${project.id}&wf=${wf.id}`)}
-                    >
-                      <p className="text-[13px] font-medium leading-snug">{wf.title}</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5 capitalize font-mono-num tabular-nums">
-                        {wf.status} · stage {wf.current_stage_position} · {formatDateIST(wf.created_at)}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <WorkflowProcessList
+                workflows={workflows || []}
+                stages={workflowStages || []}
+                onOpen={(workflowId) => navigate(`/workflows?project=${project.id}&wf=${workflowId}`)}
+                onRaise={() => navigate(`/workflows?project=${project.id}&raise=1`)}
+              />
             )}
           </div>
         )}
@@ -501,4 +545,98 @@ export default function ProjectDetailPage() {
       <CreateProjectDialog open={editProjectOpen} onOpenChange={setEditProjectOpen} project={project} />
     </div>
   );
+}
+
+function buildProjectFixture() {
+  const today = todayIST();
+  const project: ProjectRow = {
+    id: "preview",
+    organization_id: null,
+    department_id: null,
+    name: "Website rebuild",
+    description: "Launch the new site without a status board.",
+    icon: "rocket",
+    color: "#0D9488",
+    status: "active",
+    default_view: "board",
+    flow_mode: "parallel",
+    start_date: null,
+    due_date: addDaysIST(today, 10),
+    budget_amount: 50000,
+    budget_currency: "INR",
+    allocated_hours: 80,
+    created_by: "m1",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  const base = {
+    description: null,
+    start_date: null,
+    department_id: null,
+    project_id: project.id,
+    completed_at: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    created_by: "m1",
+    creator_name: "Meera Iyer",
+  };
+  const tasks: TaskRow[] = [
+    {
+      ...base,
+      id: "t1",
+      title: "Homepage copy",
+      status: "todo",
+      priority: "medium",
+      due_date: today,
+      assignees: [
+        { user_id: "b", name: "Vikram Shah" },
+        { user_id: "a", name: "Asha Rao" },
+      ],
+    },
+    {
+      ...base,
+      id: "t2",
+      title: "Vendor contract review",
+      status: "in_progress",
+      priority: "high",
+      due_date: addDaysIST(today, -2),
+      assignees: [{ user_id: "a", name: "Asha Rao" }],
+    },
+    {
+      ...base,
+      id: "t3",
+      title: "QA the checkout",
+      status: "pending_review",
+      priority: "critical",
+      due_date: addDaysIST(today, 3),
+      assignees: [{ user_id: "c", name: "Neha Kapoor" }],
+    },
+    {
+      ...base,
+      id: "t4",
+      title: "Ship the logo pack",
+      status: "done",
+      priority: "low",
+      due_date: addDaysIST(today, -5),
+      assignees: [{ user_id: "b", name: "Vikram Shah" }],
+    },
+  ];
+  return {
+    project,
+    tasks,
+    workflows: [{
+      id: "wf1",
+      title: "Vendor onboarding",
+      status: "active",
+      priority: "high",
+      current_stage_position: 2,
+      created_at: new Date().toISOString(),
+      outcome_label: null,
+    }],
+    stages: [
+      { id: "s1", workflow_id: "wf1", position: 1, name: "Collect documents", status: "done", tat_hours: 24, is_decision: false, yes_next_position: null, no_next_position: null, is_terminal: false, outcome_label: null },
+      { id: "s2", workflow_id: "wf1", position: 2, name: "Finance review", status: "in_progress", tat_hours: 48, is_decision: true, yes_next_position: 3, no_next_position: 1, is_terminal: false, outcome_label: null },
+      { id: "s3", workflow_id: "wf1", position: 3, name: "Approve vendor", status: "pending", tat_hours: 8, is_decision: false, yes_next_position: null, no_next_position: null, is_terminal: true, outcome_label: "Approved" },
+    ] satisfies WorkflowProcessStage[],
+  };
 }

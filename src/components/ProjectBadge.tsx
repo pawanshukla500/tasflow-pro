@@ -1,3 +1,4 @@
+import { ProjectMark } from "@/components/project/ProjectMark";
 import { cn } from "@/lib/utils";
 
 interface ProjectBadgeProps {
@@ -16,12 +17,7 @@ export function ProjectBadge({ name, color, icon, className }: ProjectBadgeProps
       )}
       title={name}
     >
-      <span
-        className="w-1.5 h-1.5 rounded-full shrink-0"
-        style={{ backgroundColor: color || "#0D9488" }}
-        aria-hidden
-      />
-      {icon ? <span className="leading-none" aria-hidden>{icon}</span> : null}
+      <ProjectMark icon={icon} color={color} className="h-4 w-4 rounded bg-transparent" />
       <span className="truncate">{name}</span>
     </span>
   );

@@ -271,14 +271,17 @@ const Dashboard = () => {
   const getInitials = (name: string) => name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
 
   const handleExport = () => {
-    const cell = (value: string) => `"${value.replace(/"/g, '""')}"`;
+    const cell = (value: string) => {
+      const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const csv = [
       ["Title", "Status", "Priority", "Due Date", "Project", "Assignees", "Assigned By", "Updated", "Department"].join(","),
       ...tasks.map((t) => [
         cell(t.title),
         cell(TASK_STATUS_LABELS[t.status] || t.status),
         cell(t.priority),
-        t.due_date || "",
+        cell(t.due_date || ""),
         cell(t.project_name || ""),
         cell(t.assignees.map((a) => a.name).join("; ") || "Unassigned"),
         cell(t.creator_name || ""),

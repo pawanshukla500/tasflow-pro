@@ -22,18 +22,8 @@ export const PROJECT_COLOR_PRESETS = [
   "#3b82f6",
 ] as const;
 
-export const PROJECT_ICON_PRESETS = [
-  "📁",
-  "🚀",
-  "🎯",
-  "🏗️",
-  "💡",
-  "📊",
-  "🛠️",
-  "🌟",
-  "📦",
-  "🧭",
-] as const;
+export const PROJECT_ICON_PRESETS = ["folder", "rocket", "target", "briefcase", "box", "compass"] as const;
+export type ProjectIconKey = (typeof PROJECT_ICON_PRESETS)[number];
 
 export type ProjectFlowMode = "parallel" | "sequential";
 

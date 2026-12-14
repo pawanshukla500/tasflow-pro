@@ -127,15 +127,17 @@ export function TaskMetaLine({
       {showProject && task.project_name ? (
         <ProjectBadge name={task.project_name} color={task.project_color} icon={task.project_icon} />
       ) : null}
-      <span
-        className={cn(
-          "font-mono-num tabular-nums",
-          overdue ? "text-destructive font-semibold" : dueToday ? "text-warning font-medium" : "text-muted-foreground",
-        )}
-      >
-        {overdue ? "Overdue " : "Due "}
-        {task.due_date ? formatDateIST(task.due_date.slice(0, 10)) : "—"}
-      </span>
+      {task.due_date ? (
+        <span
+          className={cn(
+            "font-mono-num tabular-nums",
+            overdue ? "text-destructive font-semibold" : dueToday ? "text-warning font-medium" : "text-muted-foreground",
+          )}
+        >
+          {overdue ? "Overdue " : "Due "}
+          {formatDateIST(task.due_date.slice(0, 10))}
+        </span>
+      ) : null}
       {task.updated_at ? (
         <span className="text-muted-foreground">Updated {formatDateTimeIST(task.updated_at)}</span>
       ) : null}
@@ -265,8 +267,8 @@ export function WorkloadOverview({
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-foreground truncate">{person.name}</span>
                   <span className="block text-[11px] text-muted-foreground">
-                    {person.open} open · {person.done} done
-                    {person.overdue > 0 ? ` · ${person.overdue} overdue` : ""}
+                    {person.open} open, {person.done} done
+                    {person.overdue > 0 ? `, ${person.overdue} overdue` : ""}
                   </span>
                 </span>
               </li>

@@ -44,7 +44,7 @@ export const projectTools: McpTool[] = [
       {
         name: { type: "string" },
         description: { type: "string" },
-        icon: { type: "string", description: "Emoji icon (default 📁)." },
+        icon: { type: "string", description: "Icon key: folder, rocket, target, briefcase, box, or compass." },
         color: { type: "string", description: "Hex color (default #0D9488)." },
         department_id: { type: "string" },
         default_view: {
@@ -67,7 +67,7 @@ export const projectTools: McpTool[] = [
         .insert({
           name,
           description: args.description ? String(args.description) : null,
-          icon: args.icon ? String(args.icon).slice(0, 8) : "📁",
+          icon: args.icon ? String(args.icon).slice(0, 16) : "folder",
           color: args.color ? String(args.color) : "#0D9488",
           department_id: args.department_id ? String(args.department_id) : null,
           default_view: defaultView,

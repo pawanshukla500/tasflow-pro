@@ -42,7 +42,7 @@ export function ProjectMembersPanel({
 
   if (members.length === 0) {
     return (
-      <div className="flex-1 overflow-auto min-h-0" data-testid="project-members">
+      <div className="w-full max-w-3xl flex-1 overflow-auto min-h-0" data-testid="project-members">
         <p className="text-[13px] text-muted-foreground py-8 text-center">
           No one is on this project yet. People appear here when they are assigned a task, or when they assign one.
         </p>
@@ -51,7 +51,7 @@ export function ProjectMembersPanel({
   }
 
   return (
-    <div className="flex-1 overflow-auto min-h-0 pb-2" data-testid="project-members">
+    <div className="w-full max-w-3xl flex-1 overflow-auto min-h-0 pb-8" data-testid="project-members">
       <p className="text-[13px] text-muted-foreground mb-3">
         Who is working on this project, and who assigned the work.
       </p>
@@ -65,7 +65,7 @@ export function ProjectMembersPanel({
             `${member.open} open`,
             `${member.done} done`,
             member.overdue > 0 ? `${member.overdue} overdue` : null,
-          ].filter(Boolean).join(" · ");
+          ].filter(Boolean).join(", ");
           return (
             <li key={member.userId} className="rounded-xl border bg-card px-3 py-2.5 flex items-center gap-3 min-h-11">
               <span className="w-8 h-8 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[10px] font-bold shrink-0" aria-hidden>

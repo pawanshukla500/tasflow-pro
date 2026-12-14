@@ -162,8 +162,9 @@ describe("ProjectDetailPage", () => {
     currentHasMore = false;
     renderPage();
     const row = screen.getByTestId("project-metric-row");
-    expect(row).toHaveTextContent("Budget—");
-    expect(row).toHaveTextContent("Allocated—");
+    expect(row).toHaveTextContent("Budget —");
+    expect(row).toHaveTextContent("Allocated —");
+    expect(row).not.toHaveTextContent("Budget—");
     expect(row).not.toHaveTextContent("Budget Allocated Estimated 0h Logged 0h");
   });
 
@@ -215,6 +216,42 @@ describe("ProjectDetailPage", () => {
     expect(updateProject).toHaveBeenCalledWith(project.id, { default_view: "list" });
   });
 
+  it("shows the task list as a process, with the move between states written out", () => {
+    currentProject = { ...project };
+    currentHasMore = false;
+    currentTasks = [
+      task({ id: "mine", title: "Consignments invoice", status: "todo", project_id: project.id }),
+    ];
+    renderPage("/projects/7ec222a8-99b2-4e62-b428-b6d585c8a7ef?view=list");
+    expect(screen.getByRole("tab", { name: "Tasks" })).toHaveAttribute("data-state", "active");
+    expect(screen.getByText("Consignments invoice")).toBeInTheDocument();
+    expect(screen.getByText("Start work")).toBeInTheDocument();
+    expect(screen.getByText("Submit for review")).toBeInTheDocument();
+    expect(screen.getByText("Approve")).toBeInTheDocument();
+  });
+
+  it("opens a calendar day with the same assignee details as the task list", () => {
+    currentProject = { ...project };
+    currentHasMore = false;
+    currentTasks = [
+      task({
+        id: "mine",
+        title: "Consignments invoice",
+        status: "todo",
+        project_id: project.id,
+        due_date: "2026-12-14",
+        creator_name: "Meera Iyer",
+        assignees: [{ user_id: "u2", name: "Asha Rao" }],
+      }),
+    ];
+    renderPage("/projects/7ec222a8-99b2-4e62-b428-b6d585c8a7ef?view=calendar");
+    expect(screen.getByText("Due this day")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "14" }));
+    expect(screen.getAllByText("Consignments invoice").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Asha Rao/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Meera Iyer/).length).toBeGreaterThan(0);
+  });
+
   it("does not show a partial hour total while more tasks are still loading", () => {
     currentProject = { ...project };
     currentHasMore = true;
@@ -223,8 +260,8 @@ describe("ProjectDetailPage", () => {
     ];
     renderPage();
     const row = screen.getByTestId("project-metric-row");
-    expect(row).toHaveTextContent("Estimated…");
-    expect(row).toHaveTextContent("Logged…");
+    expect(row).toHaveTextContent("Estimated …");
+    expect(row).toHaveTextContent("Logged …");
     expect(row).not.toHaveTextContent("4h");
   });
 });

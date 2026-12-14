@@ -13,7 +13,7 @@ function mapProject(row: Record<string, unknown>): ProjectRow {
     department_id: (row.department_id as string | null) ?? null,
     name: String(row.name || ""),
     description: (row.description as string | null) ?? null,
-    icon: String(row.icon || "📁"),
+    icon: String(row.icon || "folder"),
     color: String(row.color || "#0D9488"),
     status: status as ProjectStatus,
     default_view: view,
@@ -73,7 +73,7 @@ export async function createProject(input: ProjectWrite): Promise<ProjectRow> {
     .insert({
       name: input.name.trim(),
       description: input.description?.trim() || null,
-      icon: input.icon || "📁",
+      icon: input.icon || "folder",
       color: input.color || "#0D9488",
       department_id: input.department_id || null,
       status: input.status || "active",
