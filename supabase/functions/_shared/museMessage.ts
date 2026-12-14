@@ -15,18 +15,45 @@ export function textOf(content: unknown): string {
   }).join("").trim();
 }
 
-/** Last JSON object in a reasoning trace, when the visible answer was left empty. */
+/** Last complete JSON object in a reasoning trace, when the visible answer was left empty. */
 export function jsonObjectIn(value: string): string {
-  const start = value.indexOf("{");
-  const end = value.lastIndexOf("}");
-  if (start < 0 || end <= start) return "";
-  const slice = value.slice(start, end + 1).trim();
-  try {
-    const parsed = JSON.parse(slice);
-    return parsed && typeof parsed === "object" ? slice : "";
-  } catch {
-    return "";
+  let last = "";
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escape = false;
+
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+    if (inString) {
+      if (escape) escape = false;
+      else if (char === "\\") escape = true;
+      else if (char === "\"") inString = false;
+      continue;
+    }
+    if (char === "\"") {
+      inString = true;
+      continue;
+    }
+    if (char === "{") {
+      if (depth === 0) start = i;
+      depth++;
+      continue;
+    }
+    if (char !== "}" || depth === 0) continue;
+    depth--;
+    if (depth !== 0 || start < 0) continue;
+    const slice = value.slice(start, i + 1);
+    try {
+      const parsed = JSON.parse(slice);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) last = slice;
+    } catch {
+      /* An earlier fragment can fail to parse. Keep scanning for a later object. */
+    }
+    start = -1;
   }
+
+  return last;
 }
 
 export function readMuseMessage(payload: unknown): { text: string; refusal: string; finishReason: string } {

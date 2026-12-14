@@ -29,6 +29,8 @@ describe("Muse Spark message reading", () => {
     };
     expect(readMuseMessage(payload).text).toBe('{"description":"Keep the facts."}');
     expect(jsonObjectIn("no object here")).toBe("");
+    expect(jsonObjectIn('draft {"description":"old"} then {"description":"Keep the facts."}'))
+      .toBe('{"description":"Keep the facts."}');
   });
 
   it("leaves room for reasoning in the completion budget", () => {
