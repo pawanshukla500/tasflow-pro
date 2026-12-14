@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Plus, Calendar as CalendarIcon, LayoutGrid, List, GitBranch, ChevronLeft,
-  Archive, Pencil,
+  Archive, Pencil, LayoutDashboard, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -27,9 +27,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { useProjectSections } from "@/hooks/useProjectSections";
 import { firstIncompleteSectionId } from "@/lib/projectLookup";
 import { filterTasksForProject, formatHours, projectMetricChips, sumProjectTaskHours } from "@/lib/projectBudget";
-import { isProjectView, type ProjectView } from "@/lib/projects";
+import { isProjectTab, isProjectView, type ProjectTab } from "@/lib/projects";
+import { TaskCalendarChip, TaskMetaLine, WorkloadOverview } from "@/components/task/TaskPresentation";
+import { ProjectMembersPanel } from "@/components/project/ProjectMembersPanel";
 import {
   PROJECT_BOARD_COLUMNS,
+  isIncompleteOverdue,
   summarizeProjectPipeline,
   taskMatchesStatus,
   type ProjectPipelineStatus,
@@ -38,20 +41,6 @@ import { formatDateIST, todayIST } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
-
-const PRIORITY_COLORS: Record<string, string> = {
-  critical: "hsl(var(--destructive))",
-  high: "hsl(var(--warning))",
-  medium: "hsl(var(--primary))",
-  low: "hsl(var(--success))",
-};
-
-const VIEW_LABELS: Record<ProjectView, string> = {
-  board: "Board",
-  list: "List",
-  calendar: "Calendar",
-  workflows: "Workflows",
-};
 
 const TAB_CLASS =
   "min-h-11 rounded-lg px-3 text-[13px] font-semibold text-muted-foreground shadow-none gap-1.5 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-sm";
@@ -83,15 +72,15 @@ export default function ProjectDetailPage() {
   const columnRefs = useRef<Partial<Record<ProjectPipelineStatus, HTMLElement | null>>>({});
 
   const viewParam = searchParams.get("view");
-  const view: ProjectView = isProjectView(viewParam)
+  const view: ProjectTab = isProjectTab(viewParam)
     ? viewParam
     : (project?.default_view || "board");
 
-  const setView = (next: ProjectView, options?: { persist?: boolean }) => {
+  const setView = (next: ProjectTab, options?: { persist?: boolean }) => {
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("view", next);
     setSearchParams(nextParams, { replace: true });
-    if (options?.persist === false) return;
+    if (options?.persist === false || !isProjectView(next)) return;
     if (project && project.default_view !== next) {
       void update(project.id, { default_view: next }).catch(() => {});
     }
@@ -289,19 +278,25 @@ export default function ProjectDetailPage() {
           </div>
         </div>
 
-        <Tabs value={view} onValueChange={(v) => setView(v as ProjectView)} className="px-4 md:px-6 pb-3">
-          <TabsList className="h-auto w-full justify-start gap-1 rounded-xl bg-muted/70 p-1">
-            <TabsTrigger value="board" className={TAB_CLASS}>
-              <LayoutGrid className="h-3.5 w-3.5" />Board
+        <Tabs value={view} onValueChange={(v) => { if (isProjectTab(v)) setView(v); }} className="px-4 md:px-6 pb-3">
+          <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl bg-muted/70 p-1">
+            <TabsTrigger value="overview" className={TAB_CLASS}>
+              <LayoutDashboard className="h-3.5 w-3.5" aria-hidden />Overview
             </TabsTrigger>
             <TabsTrigger value="list" className={TAB_CLASS}>
-              <List className="h-3.5 w-3.5" />List
+              <List className="h-3.5 w-3.5" aria-hidden />Tasks
+            </TabsTrigger>
+            <TabsTrigger value="board" className={TAB_CLASS}>
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden />Board
             </TabsTrigger>
             <TabsTrigger value="calendar" className={TAB_CLASS}>
-              <CalendarIcon className="h-3.5 w-3.5" />Calendar
+              <CalendarIcon className="h-3.5 w-3.5" aria-hidden />Calendar
+            </TabsTrigger>
+            <TabsTrigger value="members" className={TAB_CLASS}>
+              <Users className="h-3.5 w-3.5" aria-hidden />Members
             </TabsTrigger>
             <TabsTrigger value="workflows" className={TAB_CLASS}>
-              <GitBranch className="h-3.5 w-3.5" />Workflows
+              <GitBranch className="h-3.5 w-3.5" aria-hidden />Workflows
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -343,6 +338,12 @@ export default function ProjectDetailPage() {
             onOpenTask={setEditingTask}
             onMoveTask={updateTaskStatus}
           />
+        ) : view === "overview" ? (
+          <div className="flex-1 overflow-auto min-h-0 pb-2" data-testid="project-overview">
+            <WorkloadOverview tasks={scopedTasks} today={today} onOpenTask={setEditingTask} />
+          </div>
+        ) : view === "members" ? (
+          <ProjectMembersPanel tasks={scopedTasks} ownerId={project.created_by} today={today} />
         ) : view === "list" ? (
           <div className="flex-1 overflow-auto min-h-0 space-y-2 pb-1">
             {scopedTasks.length === 0 ? (
@@ -369,19 +370,14 @@ export default function ProjectDetailPage() {
                       <p className="text-[11px] text-muted-foreground text-center py-4">No cards</p>
                     ) : (
                       <div className="divide-y">
-                        {colTasks.map((task) => {
-                          const isOverdue = task.due_date && task.due_date.slice(0, 10) < today && task.status !== "done";
-                          return (
-                            <button
-                              key={task.id}
-                              type="button"
-                              onClick={() => setEditingTask(task)}
-                              className="w-full min-h-11 px-4 py-2.5 flex items-center gap-3 text-left hover:bg-muted/40"
-                            >
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: PRIORITY_COLORS[task.priority] || PRIORITY_COLORS.medium }}
-                              />
+                        {colTasks.map((task) => (
+                          <button
+                            key={task.id}
+                            type="button"
+                            onClick={() => setEditingTask(task)}
+                            className="w-full min-h-11 px-4 py-2.5 text-left hover:bg-muted/40 space-y-1"
+                          >
+                            <span className="flex items-center gap-3">
                               <span className={cn("flex-1 text-[13px] font-medium truncate", task.status === "done" && "line-through text-muted-foreground")}>
                                 {task.title}
                               </span>
@@ -395,15 +391,10 @@ export default function ProjectDetailPage() {
                                   {formatHours(task.estimated_hours)}
                                 </span>
                               )}
-                              <span className="text-[11px] text-muted-foreground w-24 truncate hidden md:inline">
-                                {task.assignees[0]?.name || "Unassigned"}
-                              </span>
-                              <span className={cn("text-[11px] font-mono-num w-20 text-right tabular-nums", isOverdue ? "text-destructive font-semibold" : "text-muted-foreground")}>
-                                {task.due_date ? formatDateIST(task.due_date) : "—"}
-                              </span>
-                            </button>
-                          );
-                        })}
+                            </span>
+                            <TaskMetaLine task={task} today={today} showProject={false} />
+                          </button>
+                        ))}
                       </div>
                     )}
                   </section>
@@ -433,22 +424,19 @@ export default function ProjectDetailPage() {
                 const dateStr = `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
                 const dayTasks = scopedTasks.filter((t) => t.due_date?.slice(0, 10) === dateStr);
                 const isToday = dateStr === today;
+                const hasOverdue = dayTasks.some((task) => isIncompleteOverdue(task, today));
                 return (
                   <div key={i} className="min-h-[88px] border-b border-r p-1">
-                    <span className={cn("text-[12px] inline-flex w-6 h-6 items-center justify-center rounded-full tabular-nums", isToday && "bg-primary text-primary-foreground font-semibold")}>
+                    <span className={cn(
+                      "text-[12px] inline-flex w-6 h-6 items-center justify-center rounded-full tabular-nums",
+                      isToday && "bg-primary text-primary-foreground font-semibold",
+                      !isToday && hasOverdue && "text-destructive font-semibold",
+                    )}>
                       {day}
                     </span>
                     <div className="space-y-0.5 mt-0.5">
                       {dayTasks.slice(0, 3).map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setEditingTask(t)}
-                          className="flex min-h-11 w-full items-center text-left text-xs truncate rounded-md px-2 hover:bg-muted"
-                          style={{ borderLeft: `2px solid ${PRIORITY_COLORS[t.priority] || PRIORITY_COLORS.medium}` }}
-                        >
-                          {t.title}
-                        </button>
+                        <TaskCalendarChip key={t.id} task={t} today={today} onClick={() => setEditingTask(t)} />
                       ))}
                       {dayTasks.length > 3 && (
                         <p className="text-[11px] text-muted-foreground px-1">+{dayTasks.length - 3}</p>

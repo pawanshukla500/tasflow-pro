@@ -12,14 +12,9 @@ import {
   type GoogleCalendarEvent,
 } from "@/lib/googleIntegration";
 import { PageHeader } from "@/components/PageHeader";
+import { TaskCalendarChip, TaskMetaLine, TaskStatusBadge } from "@/components/task/TaskPresentation";
+import { isIncompleteOverdue } from "@/lib/projectPipeline";
 import { toast } from "sonner";
-
-const priorityColors: Record<string, string> = {
-  critical: "hsl(var(--destructive))",
-  high: "hsl(var(--warning))",
-  medium: "hsl(var(--primary))",
-  low: "hsl(var(--success))",
-};
 
 function istMonth(now = new Date()) {
   const parts = partsIST(now);
@@ -127,6 +122,7 @@ const CalendarPage = () => {
                 const dayMeetings = googleEvents.filter((event) => eventDate(event) === dateStr);
                 const isToday = dateStr === today;
                 const isSelected = dateStr === selectedDate;
+                const hasOverdue = dayTasks.some((task) => isIncompleteOverdue(task, today));
                 return (
                   <button
                     key={i}
@@ -136,24 +132,17 @@ const CalendarPage = () => {
                     aria-pressed={isSelected}
                     aria-label={`${dateStr}, ${dayTasks.length} tasks`}
                   >
-                    <span className={`text-xs inline-flex items-center justify-center w-7 h-7 rounded-full ${isToday ? "bg-primary text-primary-foreground font-bold" : "text-foreground"}`}>
+                    <span className={`text-xs inline-flex items-center justify-center w-7 h-7 rounded-full ${isToday ? "bg-primary text-primary-foreground font-bold" : hasOverdue ? "text-destructive font-semibold" : "text-foreground"}`}>
                       {day}
                     </span>
-                    <span className="mt-1 flex gap-1" aria-hidden>
-                      {dayTasks.slice(0, 3).map((task) => (
-                        <span key={task.id} className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: priorityColors[task.priority] || priorityColors.medium }} />
-                      ))}
-                      {dayMeetings.length > 0 && <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />}
-                    </span>
+                    {dayMeetings.length > 0 && (
+                      <span className="mt-1 flex gap-1" aria-hidden>
+                        <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
+                      </span>
+                    )}
                     <div className="mt-1 space-y-0.5">
                       {dayTasks.slice(0, 2).map(t => (
-                        <span
-                          key={t.id}
-                          className="block w-full text-left text-[10px] px-1.5 py-0.5 rounded truncate text-primary-foreground"
-                          style={{ backgroundColor: priorityColors[t.priority] || priorityColors.medium }}
-                        >
-                          {t.title}
-                        </span>
+                        <TaskCalendarChip key={t.id} task={t} today={today} />
                       ))}
                       {dayMeetings.length + dayTasks.length > 2 && (
                         <span className="block text-[10px] text-muted-foreground px-1">
@@ -195,10 +184,13 @@ const CalendarPage = () => {
                   key={task.id}
                   type="button"
                   onClick={() => setOpenTask(task)}
-                  className="w-full min-h-11 text-left text-sm px-3 py-2 rounded-xl text-primary-foreground"
-                  style={{ backgroundColor: priorityColors[task.priority] || priorityColors.medium }}
+                  className="w-full min-h-11 text-left px-3 py-2 rounded-xl border bg-card hover:bg-muted/40"
                 >
-                  {task.title}
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium truncate">{task.title}</span>
+                    <TaskStatusBadge status={task.status} />
+                  </span>
+                  <TaskMetaLine task={task} today={today} showStatus={false} className="mt-1" />
                 </button>
               ))}
             </div>

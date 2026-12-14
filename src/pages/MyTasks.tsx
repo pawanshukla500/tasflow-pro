@@ -19,6 +19,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useAccessScope } from "@/hooks/useAccessScope";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { AssigneeDisplay, TaskPriorityBadge, TaskStatusBadge } from "@/components/task/TaskPresentation";
 import { todayIST, formatDateIST } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { formatHours } from "@/lib/projectBudget";
@@ -47,23 +48,7 @@ const ImportTasksModal = lazy(() => import("@/components/ImportTasksModal"));
 const TAB_CLASS =
   "min-h-11 rounded-lg px-3 text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer";
 
-const priorityColors: Record<string, string> = {
-  critical: "hsl(var(--destructive))",
-  high: "hsl(var(--warning))",
-  medium: "hsl(var(--primary))",
-  low: "hsl(var(--success))",
-};
-
 const statusLabels = TASK_STATUS_LABELS;
-
-const statusColors: Record<string, string> = {
-  todo: "hsl(var(--muted-foreground))",
-  in_progress: "hsl(var(--primary))",
-  pending_review: "hsl(var(--warning))",
-  in_review: "hsl(var(--warning))",
-  done: "hsl(var(--success))",
-  blocked: "hsl(var(--destructive))",
-};
 
 function hoursMeta(task: TaskRow): string | null {
   const estimated = formatHours(task.estimated_hours);
@@ -296,7 +281,6 @@ const MyTasks = () => {
   const TaskCard = ({ task }: { task: TaskRow }) => {
     const isOverdue = task.due_date && task.due_date < today && task.status !== "done";
     const isDueToday = task.due_date === today && task.status !== "done";
-    const firstAssignee = task.assignees[0];
     const canDelete = canDeleteTask(task, user?.id, isAdminOrMD);
     const canEdit = canEditTaskMetadata(task, user?.id, isAdminOrMD, { isHR, managedDepartments: managedDepartments || [] });
     const allowedStatuses = allowedStatusesForUser(task, user?.id, isAdminOrMD, managedDepartments || [], { isHR });
@@ -338,10 +322,16 @@ const MyTasks = () => {
             {task.title}
           </button>
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 text-[11px] text-muted-foreground">
-            {firstAssignee ? (
-              <span className="truncate max-w-[140px]">{firstAssignee.name}{task.assignees.length > 1 ? ` +${task.assignees.length - 1}` : ""}</span>
-            ) : (
-              <span>Unassigned</span>
+            <AssigneeDisplay assignees={task.assignees} wrap />
+            <span className="opacity-30">·</span>
+            <span>
+              Assigned by <span className="font-medium text-foreground">{task.creator_name || "Unknown"}</span>
+            </span>
+            {task.updated_at && (
+              <>
+                <span className="opacity-30">·</span>
+                <span>Updated {formatDateIST(task.updated_at)}</span>
+              </>
             )}
             {task.project_name && (
               <>
@@ -363,10 +353,8 @@ const MyTasks = () => {
             )}
             <span className="sm:hidden inline-flex items-center gap-1.5">
               <span className="opacity-30">·</span>
-              <span className="inline-flex items-center gap-1 capitalize">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ background: priorityColors[task.priority] }} />
-                {task.priority}
-              </span>
+              <TaskPriorityBadge priority={task.priority} />
+              <TaskStatusBadge status={task.status} />
               {task.due_date && (
                 <span className={cn(
                   "font-mono-num tabular-nums",
@@ -380,22 +368,14 @@ const MyTasks = () => {
         </div>
 
         <div className="hidden sm:flex items-center gap-2.5 shrink-0 text-[11px]">
-          <span className="inline-flex items-center gap-1 text-muted-foreground capitalize w-14">
-            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: priorityColors[task.priority] }} />
-            {task.priority}
-          </span>
+          <TaskPriorityBadge priority={task.priority} />
           <span className={cn(
             "font-mono-num w-14 text-right tabular-nums",
             isOverdue ? "text-destructive font-semibold" : isDueToday ? "text-warning font-medium" : "text-muted-foreground",
           )}>
             {task.due_date ? formatDateIST(task.due_date, { day: "numeric", month: "short" }) : "—"}
           </span>
-          <span
-            className="w-[72px] text-center font-medium"
-            style={{ color: statusColors[task.status] }}
-          >
-            {statusLabels[task.status]}
-          </span>
+          <TaskStatusBadge status={task.status} />
         </div>
 
         <DropdownMenu>
@@ -521,7 +501,7 @@ const MyTasks = () => {
               <Search className="h-4 w-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="pl-8 h-9 bg-background"
-                placeholder="Search title, project, assignee…"
+                placeholder="Search title, project, assignee, or assigner…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />

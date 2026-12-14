@@ -12,6 +12,7 @@ import {
 } from "@/lib/projectPipeline";
 import { todayIST, formatDateIST } from "@/lib/time";
 import { formatHours } from "@/lib/projectBudget";
+import { AssigneeDisplay } from "@/components/task/TaskPresentation";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -190,16 +191,18 @@ export function ProjectBoardView({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center justify-between mt-1.5">
-                      <span className="text-[11px] text-muted-foreground truncate">
-                        {task.assignees[0]?.name || "Unassigned"}
-                        {task.assignees.length > 1 ? ` +${task.assignees.length - 1}` : ""}
-                      </span>
-                      {task.due_date && (
-                        <span className={cn("text-[11px] font-mono-num tabular-nums", isOverdue && "text-destructive font-semibold")}>
-                          {formatDateIST(task.due_date)}
+                    <div className="mt-1.5 space-y-1">
+                      <AssigneeDisplay assignees={task.assignees} wrap />
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span className="truncate">
+                          Assigned by <span className="font-medium text-foreground">{task.creator_name || "Unknown"}</span>
                         </span>
-                      )}
+                        {task.due_date && (
+                          <span className={cn("font-mono-num tabular-nums shrink-0", isOverdue && "text-destructive font-semibold")}>
+                            {isOverdue ? "Overdue " : ""}{formatDateIST(task.due_date)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </button>
                 );

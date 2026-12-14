@@ -16,6 +16,7 @@ import { useAccessScope } from "@/hooks/useAccessScope";
 import { ScopeBanner } from "@/components/ScopeBanner";
 import { PageHeader } from "@/components/PageHeader";
 import { ProjectBadge } from "@/components/ProjectBadge";
+import { AssigneeDisplay, TaskPriorityBadge } from "@/components/task/TaskPresentation";
 import { useProjects } from "@/hooks/useProjects";
 import {
   allowedStatusesForUser,
@@ -29,13 +30,6 @@ import { usePerformance } from "@/hooks/usePerformance";
 import { PerformanceBreakdown } from "@/components/PerformanceBreakdown";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
-
-const priorityColors: Record<string, string> = {
-  critical: "hsl(var(--destructive))",
-  high: "hsl(var(--warning))",
-  medium: "hsl(var(--primary))",
-  low: "hsl(var(--success))",
-};
 
 const statusLabels = TASK_STATUS_LABELS;
 
@@ -151,8 +145,6 @@ const Board = () => {
   );
 
   const today = todayIST();
-  const getInitials = (name: string) => name.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2);
-
   const getTask = (id: string) => tasks.find((t) => t.id === id);
 
   const canMoveToStatus = (task: TaskRow, newStatus: string) =>
@@ -462,13 +454,7 @@ const Board = () => {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
-                        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-muted-foreground capitalize">
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: priorityColors[task.priority] || priorityColors.medium }}
-                          />
-                          {task.priority}
-                        </span>
+                        <TaskPriorityBadge priority={task.priority} />
                         {task.requires_review && (
                           <Badge variant="outline" className="text-[9px] h-5 px-1.5 font-medium border-warning/40 text-warning bg-warning/5">
                             Audit
@@ -484,26 +470,13 @@ const Board = () => {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
-                        <div className="flex -space-x-1.5">
-                          {task.assignees.slice(0, 3).map((a) => (
-                            <div
-                              key={a.user_id}
-                              title={a.name}
-                              className="w-6 h-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[9px] font-bold border-2 border-card"
-                            >
-                              {getInitials(a.name)}
-                            </div>
-                          ))}
-                          {task.assignees.length > 3 && (
-                            <div className="w-6 h-6 rounded-full bg-muted text-muted-foreground flex items-center justify-center text-[9px] font-medium border-2 border-card">
-                              +{task.assignees.length - 3}
-                            </div>
-                          )}
-                          {task.assignees.length === 0 && (
-                            <span className="text-[10px] text-muted-foreground">Unassigned</span>
-                          )}
-                        </div>
+                      <div className="pt-2 border-t border-border/50 space-y-1.5">
+                        <AssigneeDisplay assignees={task.assignees} wrap />
+                        <p className="text-[11px] text-muted-foreground">
+                          Assigned by <span className="font-medium text-foreground">{task.creator_name || "Unknown"}</span>
+                          {task.updated_at ? <> · Updated {formatDateIST(task.updated_at)}</> : null}
+                        </p>
+                        <div className="flex items-center justify-between gap-2">
                         {(task.comment_count ?? 0) > 0 && (
                           <button
                             type="button"
@@ -519,7 +492,7 @@ const Board = () => {
                         {task.due_date && (
                           <div
                             className={cn(
-                              "flex items-center gap-1 text-[10px] font-mono-num shrink-0",
+                              "ml-auto flex items-center gap-1 text-[10px] font-mono-num shrink-0",
                               isOverdue ? "text-destructive font-semibold" : "text-muted-foreground",
                             )}
                           >
@@ -527,6 +500,7 @@ const Board = () => {
                             {isOverdue ? "Overdue" : "Due"} {formatDateIST(task.due_date)}
                           </div>
                         )}
+                        </div>
                       </div>
                     </div>
                   );
