@@ -280,8 +280,8 @@
     box-shadow: 0 8px 24px -16px hsl(var(--foreground) / 0.28);
   }
   .section-label {
-    @apply text-[11px] font-medium uppercase tracking-widest text-muted-foreground;
-    letter-spacing: 0.14em;
+    @apply text-xs font-medium text-muted-foreground;
+    letter-spacing: 0;
     line-height: 1.4;
   }
   .icon-chip {

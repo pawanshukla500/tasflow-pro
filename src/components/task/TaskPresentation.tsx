@@ -58,8 +58,7 @@ export function TaskPriorityBadge({ priority, className }: { priority: string; c
   const key = (priority || "medium").toLowerCase();
   const label = key.charAt(0).toUpperCase() + key.slice(1);
   return (
-    <span className={cn("inline-flex items-center gap-1 text-[11px] font-medium shrink-0", PRIORITY_TEXT[key] || PRIORITY_TEXT.medium, className)}>
-      <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" aria-hidden />
+    <span className={cn("text-[11px] font-medium shrink-0", PRIORITY_TEXT[key] || PRIORITY_TEXT.medium, className)}>
       {label}
     </span>
   );
@@ -229,8 +228,7 @@ export function WorkloadOverview({
   return (
     <section aria-label="Task overview" data-testid="workload-overview" className="grid grid-cols-1 lg:grid-cols-3 gap-3">
       <div className="card-premium p-4" data-testid="workload-by-status">
-        <p className="section-label">Pipeline</p>
-        <h3 className="text-base font-semibold text-foreground mt-0.5 mb-3">By status</h3>
+        <h3 className="text-sm font-semibold text-foreground mb-3">By status</h3>
         <div className="space-y-2.5">
           {PROJECT_BOARD_COLUMNS.map((col) => {
             const value = counts[col.status];
@@ -253,8 +251,7 @@ export function WorkloadOverview({
       </div>
 
       <div className="card-premium p-4" data-testid="workload-by-assignee">
-        <p className="section-label">People</p>
-        <h3 className="text-base font-semibold text-foreground mt-0.5 mb-3">By assignee</h3>
+        <h3 className="text-sm font-semibold text-foreground mb-3">By assignee</h3>
         {people.length === 0 ? (
           <p className="text-sm text-muted-foreground py-4 text-center">No tasks in this view</p>
         ) : (
@@ -281,8 +278,7 @@ export function WorkloadOverview({
       </div>
 
       <div className="card-premium p-4" data-testid="workload-overdue">
-        <p className="section-label">Needs attention</p>
-        <h3 className="text-base font-semibold text-foreground mt-0.5 mb-3">Overdue</h3>
+        <h3 className="text-sm font-semibold text-foreground mb-3">Overdue</h3>
         {late.length === 0 ? (
           <div className="py-6 text-center">
             <CheckCircle2 className="h-7 w-7 text-success/60 mx-auto mb-2" aria-hidden />
