@@ -905,7 +905,8 @@ function DevWorkspaceInner({
                             role="button"
                             tabIndex={0}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter") {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
                                 setSelectedProjectId(p.id);
                                 setSurface("overview");
                               }
@@ -1132,7 +1133,8 @@ function DevWorkspaceInner({
               </header>
               <div className="flex-1 min-h-0 flex overflow-hidden">
                 <div className="flex-1 overflow-y-auto p-4 sm:p-5">
-                  <div className="huly-panel overflow-hidden divide-y divide-border/60">
+                  <div className="huly-panel overflow-x-auto">
+                    <div className="min-w-[680px] divide-y divide-border/60">
                     <div className="grid grid-cols-[minmax(0,1.4fr)_136px_136px_184px_92px] gap-3 px-4 py-2 huly-list-subheader text-xs font-medium text-muted-foreground">
                       <span>Member</span>
                       <span>Role</span>
@@ -1195,6 +1197,7 @@ function DevWorkspaceInner({
                         </button>
                       );
                     })}
+                    </div>
                   </div>
                 </div>
 

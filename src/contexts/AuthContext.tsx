@@ -37,6 +37,8 @@ export interface AuthUser {
   email: string;
   profile: Tables<"profiles"> | null;
   organization: Organization | null;
+  /** True only when profile & roles loaded cleanly and confirm no organization/roles exist yet. */
+  needsOrganization: boolean;
   roles: AppRole[];
   managedDepartments: string[];
   departmentName: string | null;
@@ -88,6 +90,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const authActionInFlightRef = useRef(false);
+  const lastBridgedUidRef = useRef<string | null>(null);
+  const deferredFbUserRef = useRef<{
+    uid: string;
+    email: string | null;
+    displayName: string | null;
+    getIdToken: (forceRefresh?: boolean) => Promise<string>;
+  } | null>(null);
 
   const fetchUserData = useCallback(async (userId: string, email: string) => {
     const [profileRes, rolesRes, deptMgrRes] = await Promise.all([
@@ -120,11 +129,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!orgErr && org) organization = org as Organization;
     }
 
+    // Only flag workspace onboarding when profile & role lookups succeeded and confirm no org assignment.
+    // A transient organizations/profiles lookup error must not misroute existing org members to onboarding.
+    const needsOrganization =
+      !profileRes.error && !rolesRes.error && !orgId && roles.length === 0;
+
     const nextUser: AuthUser = {
       id: userId,
       email,
       profile: profileRes.data,
       organization,
+      needsOrganization,
       roles,
       managedDepartments: managedDepts,
       departmentName,
@@ -133,40 +148,74 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return nextUser;
   }, []);
 
-  useEffect(() => {
-    let currentUid: string | null = null;
-    let bridged = false;
-    let settled = false;
+  const replayDeferredAuthIfNeeded = useCallback(async () => {
+    const pending = deferredFbUserRef.current;
+    if (!pending) return;
+    deferredFbUserRef.current = null;
+    if (pending.uid === lastBridgedUidRef.current) return;
+    try {
+      setLoading(true);
+      const idToken = await pending.getIdToken();
+      const { userId } = await bridgeFirebaseToSupabase(idToken, {
+        email: pending.email,
+        name: pending.displayName,
+        firebaseUid: pending.uid,
+      });
+      lastBridgedUidRef.current = pending.uid;
+      await fetchUserData(userId, pending.email || "");
+    } catch (err) {
+      console.error("Deferred auth replay error:", err);
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchUserData]);
 
-    // Failsafe so a stalled Firebase IndexedDB or offline auth check never traps the app on a blank/loading screen.
+  useEffect(() => {
+    let active = true;
+    let bootSettled = false;
+
+    // Failsafe remains armed until auth initialization + bridging finishes (or times out),
+    // preventing indefinite loading if getIdToken or bridgeFirebaseToSupabase stalls.
     const bootTimer = window.setTimeout(() => {
-      if (!settled) {
+      if (!bootSettled && active) {
+        bootSettled = true;
         console.warn("Auth initialization timed out; falling back to signed-out state.");
         setLoading(false);
       }
     }, 6000);
 
+    const finishBoot = () => {
+      if (!bootSettled) {
+        bootSettled = true;
+        window.clearTimeout(bootTimer);
+      }
+    };
+
     // Consume any redirect-based Google sign-in result before subscribing
     void consumeFirebaseGoogleRedirectResult();
 
     const unsubFirebase = subscribeFirebaseAuth(async (fbUser) => {
-      settled = true;
-      window.clearTimeout(bootTimer);
+      if (!active) return;
+
       if (!fbUser) {
-        currentUid = null;
-        bridged = false;
+        lastBridgedUidRef.current = null;
+        deferredFbUserRef.current = null;
         setUser(null);
+        finishBoot();
         setLoading(false);
         return;
       }
 
-      if (fbUser.uid === currentUid && bridged) {
+      if (fbUser.uid === lastBridgedUidRef.current) {
+        finishBoot();
         setLoading(false);
         return;
       }
 
-      // Avoid double-bridging when an explicit signIn / signInWithGoogle / register flow is running.
+      // Avoid double-bridging when an explicit signIn / signInWithGoogle / signUp / register flow is running,
+      // but store fbUser so it can be replayed if the explicit flow fails after Firebase auth succeeds.
       if (authActionInFlightRef.current) {
+        deferredFbUserRef.current = fbUser;
         return;
       }
 
@@ -178,18 +227,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           name: fbUser.displayName,
           firebaseUid: fbUser.uid,
         });
-        currentUid = fbUser.uid;
-        bridged = true;
+        if (!active) return;
+        lastBridgedUidRef.current = fbUser.uid;
+        deferredFbUserRef.current = null;
         await fetchUserData(userId, fbUser.email || "");
       } catch (err) {
         console.error("Auth bridge error:", err);
-        setUser(null);
+        if (active) setUser(null);
       } finally {
-        setLoading(false);
+        finishBoot();
+        if (active) setLoading(false);
       }
     });
 
     return () => {
+      active = false;
       window.clearTimeout(bootTimer);
       unsubFirebase();
     };
@@ -198,6 +250,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = async (email: string, password: string) => {
     authActionInFlightRef.current = true;
     setLoading(true);
+    let succeeded = false;
     try {
       await firebaseSignIn(email, password);
       const idToken = await getFirebaseIdToken(true);
@@ -208,19 +261,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         name: fbUser?.displayName,
         firebaseUid: fbUser?.uid,
       });
+      if (fbUser?.uid) lastBridgedUidRef.current = fbUser.uid;
+      deferredFbUserRef.current = null;
       await fetchUserData(userId, email);
+      succeeded = true;
     } finally {
       authActionInFlightRef.current = false;
       setLoading(false);
+      if (!succeeded && deferredFbUserRef.current) {
+        void replayDeferredAuthIfNeeded();
+      }
     }
   };
 
   const signInWithGoogle = async (options?: { loginHint?: string }) => {
     authActionInFlightRef.current = true;
     setLoading(true);
+    let succeeded = false;
     try {
       const fbUser = await firebaseSignInWithGoogle(options);
       if (!fbUser) {
+        succeeded = true;
         return { redirected: true, needsOrganization: false, email: "", name: "" };
       }
       const idToken = await fbUser.getIdToken(true);
@@ -231,25 +292,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         name,
         firebaseUid: fbUser.uid,
       });
+      lastBridgedUidRef.current = fbUser.uid;
+      deferredFbUserRef.current = null;
       const loaded = await fetchUserData(userId, email);
+      succeeded = true;
       return {
         redirected: false,
-        needsOrganization: !loaded.organization,
+        needsOrganization: loaded.needsOrganization,
         email,
         name,
       };
     } finally {
       authActionInFlightRef.current = false;
       setLoading(false);
+      if (!succeeded && deferredFbUserRef.current) {
+        void replayDeferredAuthIfNeeded();
+      }
     }
   };
 
   const signUp = async (email: string, password: string, name: string) => {
-    await firebaseSignUpOrSignIn(email, password, name);
-    const idToken = await getFirebaseIdToken(true);
-    if (!idToken) throw new Error("Failed to get Firebase token");
-    const fbUser = getFirebaseAuth()?.currentUser;
-    await bridgeFirebaseToSupabase(idToken, { email, name, firebaseUid: fbUser?.uid });
+    authActionInFlightRef.current = true;
+    setLoading(true);
+    let succeeded = false;
+    try {
+      await firebaseSignUpOrSignIn(email, password, name);
+      const idToken = await getFirebaseIdToken(true);
+      if (!idToken) throw new Error("Failed to get Firebase token");
+      const fbUser = getFirebaseAuth()?.currentUser;
+      const { userId } = await bridgeFirebaseToSupabase(idToken, {
+        email,
+        name,
+        firebaseUid: fbUser?.uid,
+      });
+      if (fbUser?.uid) lastBridgedUidRef.current = fbUser.uid;
+      deferredFbUserRef.current = null;
+      await fetchUserData(userId, email);
+      succeeded = true;
+    } finally {
+      authActionInFlightRef.current = false;
+      setLoading(false);
+      if (!succeeded && deferredFbUserRef.current) {
+        void replayDeferredAuthIfNeeded();
+      }
+    }
   };
 
   const registerOrganizationWithAccount = async (params: {
@@ -262,6 +348,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     allowPublicEmail?: boolean;
   }) => {
     authActionInFlightRef.current = true;
+    let succeeded = false;
     try {
       const { email, password, name, orgName, domain, domainType, allowPublicEmail } = params;
       await firebaseSignUpOrSignIn(email, password, name);
@@ -273,9 +360,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await registerOrganizationViaEdge(idToken, { orgName, domain, domainType, allowPublicEmail });
 
       const { userId } = await bridgeFirebaseToSupabase(idToken, { email, name, firebaseUid: fbUser?.uid });
+      if (fbUser?.uid) lastBridgedUidRef.current = fbUser.uid;
+      deferredFbUserRef.current = null;
       await fetchUserData(userId, email);
+      succeeded = true;
     } finally {
       authActionInFlightRef.current = false;
+      if (!succeeded && deferredFbUserRef.current) {
+        void replayDeferredAuthIfNeeded();
+      }
     }
   };
 
@@ -286,6 +379,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     allowPublicEmail?: boolean;
   }) => {
     authActionInFlightRef.current = true;
+    let succeeded = false;
     try {
       const idToken = await getFirebaseIdToken(true);
       if (!idToken) throw new Error("Not signed in — sign in with Firebase first");
@@ -298,13 +392,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         name: fbUser.displayName,
         firebaseUid: fbUser.uid,
       });
+      lastBridgedUidRef.current = fbUser.uid;
+      deferredFbUserRef.current = null;
       await fetchUserData(userId, fbUser.email || "");
+      succeeded = true;
     } finally {
       authActionInFlightRef.current = false;
+      if (!succeeded && deferredFbUserRef.current) {
+        void replayDeferredAuthIfNeeded();
+      }
     }
   };
 
   const signOut = async () => {
+    lastBridgedUidRef.current = null;
+    deferredFbUserRef.current = null;
     setUser(null);
     setLoading(false);
     try {

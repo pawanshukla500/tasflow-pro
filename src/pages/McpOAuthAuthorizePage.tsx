@@ -15,7 +15,9 @@ const SCOPE_DESCRIPTIONS: Record<string, string> = {
   "projects:read": "View projects segregated by P0 to P3 tier, overviews, and workstreams",
   "projects:write": "Create and update projects and project sections",
   "inbox:read": "Inspect your notifications and team inbox threads",
+  "inbox:write": "Mark notifications read and send team inbox messages",
   "workflows:read": "Inspect cross-team workflows and approval stages",
+  "workflows:write": "Advance workflow stages assigned to your account",
 };
 
 /**

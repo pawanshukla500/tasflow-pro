@@ -183,9 +183,6 @@ export async function updateProject(id: string, patch: Partial<ProjectWrite>): P
   if (patch.lifecycle_status) {
     localPatch.lifecycle_status = normalizeProjectLifecycleStatus(patch.lifecycle_status);
   }
-  if (Object.keys(localPatch).length > 0) {
-    saveLocalProjectMeta(id, localPatch);
-  }
 
   const basePayload: Record<string, unknown> = {};
   if (patch.name != null) basePayload.name = patch.name.trim();
@@ -216,12 +213,18 @@ export async function updateProject(id: string, patch: Partial<ProjectWrite>): P
     return existing;
   }
 
+  const commitLocalMeta = () => {
+    if (Object.keys(localPatch).length > 0) {
+      saveLocalProjectMeta(id, localPatch);
+    }
+  };
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let res = await (supabase as any).from("projects").update(extendedPayload).eq("id", id).select("*").single();
   if (res.error && isMissingColumnError(res.error)) {
     const fallbackPayload = { ...basePayload };
     if (fallbackPayload.default_view && !LEGACY_DB_VIEWS.has(String(fallbackPayload.default_view))) {
-      delete fallbackPayload.default_view;
+      fallbackPayload.default_view = "board";
     }
     if (Object.keys(fallbackPayload).length > 0) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -229,11 +232,22 @@ export async function updateProject(id: string, patch: Partial<ProjectWrite>): P
     } else {
       const existing = await getProject(id);
       if (!existing) throw new Error("Project not found");
-      return existing;
+      commitLocalMeta();
+      return {
+        ...existing,
+        ...(localPatch.priority_tier ? { priority_tier: localPatch.priority_tier } : {}),
+        ...(localPatch.identifier ? { identifier: localPatch.identifier } : {}),
+        ...(localPatch.health_status ? { health_status: localPatch.health_status } : {}),
+        ...(localPatch.lifecycle_status ? { lifecycle_status: localPatch.lifecycle_status } : {}),
+      };
     }
   }
   if (res.error) throw res.error;
-  return mapProject(res.data as Record<string, unknown>);
+  commitLocalMeta();
+  return mapProject({
+    ...(res.data as Record<string, unknown>),
+    ...localPatch,
+  });
 }
 
 export async function archiveProject(id: string): Promise<void> {

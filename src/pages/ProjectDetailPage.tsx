@@ -61,11 +61,11 @@ import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 const PRIORITY_COLORS: Record<string, string> = {
-  urgent: "#F6684B",
-  critical: "#F6684B",
-  high: "#FF9F43",
-  medium: "#377AE6",
-  low: "#8E99AF",
+  urgent: "var(--huly-priority-urgent)",
+  critical: "var(--huly-priority-urgent)",
+  high: "var(--huly-priority-high)",
+  medium: "var(--huly-priority-medium)",
+  low: "var(--huly-priority-low)",
 };
 
 const TAB_CLASS =

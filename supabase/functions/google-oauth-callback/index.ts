@@ -51,7 +51,7 @@ Deno.serve(async (req) => {
 
     const { data: existing } = await admin
       .from("user_google_connections")
-      .select("refresh_token_ciphertext, gmail_tasks_enabled")
+      .select("refresh_token_ciphertext")
       .eq("user_id", stateRow.user_id)
       .maybeSingle();
 
@@ -73,13 +73,15 @@ Deno.serve(async (req) => {
       refresh_token_ciphertext: refreshCiphertext,
       expires_at: expiresAt,
       calendar_sync_enabled: true,
-      gmail_tasks_enabled: gmailGranted || Boolean(existing?.gmail_tasks_enabled),
+      // Always reflect the freshly granted OAuth scope so a calendar-only reconnect clears stale Gmail state.
+      gmail_tasks_enabled: gmailGranted,
     }, { onConflict: "user_id" });
     if (upsertErr) throw upsertErr;
 
     // Also register/refresh the email inbox account when Gmail scope was granted
+    let gmailAccountConnected = false;
     if (gmailGranted) {
-      await admin.from("user_email_accounts").upsert({
+      const { error: emailAccountErr } = await admin.from("user_email_accounts").upsert({
         user_id: stateRow.user_id,
         organization_id: stateRow.organization_id,
         provider: "gmail_oauth",
@@ -93,6 +95,11 @@ Deno.serve(async (req) => {
         sync_enabled: true,
         last_error: null,
       }, { onConflict: "user_id,provider,email_address" });
+      if (emailAccountErr) {
+        console.error("Failed to upsert Gmail inbox account:", emailAccountErr);
+        throw new Error(`Gmail inbox account setup failed: ${emailAccountErr.message}`);
+      }
+      gmailAccountConnected = true;
     }
 
     const target = normalizeAppRedirect(
@@ -102,7 +109,7 @@ Deno.serve(async (req) => {
       extraOrigins,
     );
     const separator = target.includes("?") ? "&" : "?";
-    const statusParam = gmailGranted ? "gmail=connected&google=connected" : "google=connected";
+    const statusParam = gmailAccountConnected ? "gmail=connected&google=connected" : "google=connected";
     return redirect(`${target}${separator}${statusParam}`);
   } catch (err) {
     const reason = encodeURIComponent(err instanceof Error ? err.message : "google_connection_failed");

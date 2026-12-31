@@ -131,8 +131,8 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <AppLoadingScreen />;
   if (!user) return <Navigate to="/login" replace />;
-  // Newly signed-in Google users without an org complete 1-step workspace creation cleanly on /login
-  if (!user.organization && user.roles.length === 0) {
+  // Newly signed-in users verified to have no organization complete 1-step workspace creation on /login
+  if (user.needsOrganization) {
     return <Navigate to="/login" replace />;
   }
   return <>{children}</>;
@@ -142,7 +142,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const [searchParams] = useSearchParams();
   if (loading) return <AppLoadingScreen message="Preparing sign in…" />;
-  if (user && (user.organization || user.roles.length > 0)) {
+  if (user && !user.needsOrganization) {
     const next = searchParams.get("next");
     const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
     return <Navigate to={safeNext} replace />;

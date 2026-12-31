@@ -219,12 +219,19 @@ const InboxPage = () => {
   useEffect(() => {
     if (inboxFilter.stream === "chat") return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          Boolean(
+            target.closest(
+              'select, [role="combobox"], [role="listbox"], [role="menu"], [role="menuitem"], [role="dialog"], [aria-modal="true"]',
+            ),
+          ))
       ) {
         return;
       }
@@ -511,17 +518,8 @@ const InboxPage = () => {
                   <div
                     key={key}
                     data-testid={`inbox-item-${email.id}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => handleSelectItem(item)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        handleSelectItem(item);
-                      }
-                    }}
                     className={cn(
-                      "group relative px-3.5 py-3 transition-colors cursor-pointer select-none",
+                      "group relative transition-colors select-none",
                       selected ? "bg-accent/70" : "hover:bg-muted/50",
                     )}
                   >
@@ -531,99 +529,106 @@ const InboxPage = () => {
                         className="absolute left-0 top-0 bottom-0 w-[3px] bg-primary"
                       />
                     )}
-                    <div className="flex items-start gap-2.5">
-                      <div className="relative mt-0.5 shrink-0">
-                        <div className="h-8 w-8 rounded-full bg-primary/12 text-primary text-[11px] font-semibold flex items-center justify-center">
-                          {senderInitials(email.sender_name, email.sender_email)}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectItem(item)}
+                      className="w-full text-left px-3.5 py-3 pr-9 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <div className="relative mt-0.5 shrink-0">
+                          <div className="h-8 w-8 rounded-full bg-primary/12 text-primary text-[11px] font-semibold flex items-center justify-center">
+                            {senderInitials(email.sender_name, email.sender_email)}
+                          </div>
+                          {!email.is_read && (
+                            <span
+                              aria-label="Unread"
+                              className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-inbox-notify ring-2 ring-card"
+                            />
+                          )}
                         </div>
-                        {!email.is_read && (
-                          <span
-                            aria-label="Unread"
-                            className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-inbox-notify ring-2 ring-card"
-                          />
-                        )}
-                      </div>
 
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={cn(
+                                "text-xs truncate",
+                                email.is_read
+                                  ? "font-medium text-foreground/80"
+                                  : "font-semibold text-foreground",
+                              )}
+                            >
+                              {email.sender_name || email.sender_email}
+                            </span>
+                            <span className="text-[10px] font-mono-num text-muted-foreground shrink-0">
+                              {shortDate(email.received_at)}
+                            </span>
+                          </div>
+
+                          <p
                             className={cn(
-                              "text-xs truncate",
+                              "text-[13px] truncate leading-snug",
                               email.is_read
-                                ? "font-medium text-foreground/80"
+                                ? "font-normal text-foreground/85"
                                 : "font-semibold text-foreground",
                             )}
                           >
-                            {email.sender_name || email.sender_email}
-                          </span>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="text-[10px] font-mono-num text-muted-foreground">
-                              {shortDate(email.received_at)}
+                            {email.subject}
+                          </p>
+
+                          <p className="text-xs text-muted-foreground line-clamp-1">
+                            {email.snippet || email.body_text || "No preview"}
+                          </p>
+
+                          <div className="flex items-center gap-1.5 pt-1">
+                            <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              <Mail className="h-2.5 w-2.5" />
+                              {acc?.provider === "gmail_oauth" ? "Gmail" : "Mail"}
                             </span>
-                            <button
-                              type="button"
-                              data-testid={`inbox-done-${email.id}`}
-                              title={email.is_archived ? "Restore to Inbox" : "Mark done & archive"}
-                              aria-label={email.is_archived ? "Restore to Inbox" : "Mark done and archive"}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void emailInbox.markEmailRead(email.id, true);
-                                void emailInbox.archiveEmail(email.id, !email.is_archived);
-                                toast.success(email.is_archived ? "Restored to Inbox" : "Marked done");
-                              }}
-                              className={cn(
-                                "h-4 w-4 rounded-full border flex items-center justify-center transition-colors cursor-pointer",
-                                email.is_archived
-                                  ? "border-success bg-success/15 text-success"
-                                  : "border-border/90 text-transparent hover:border-success hover:text-success hover:bg-success/10",
-                              )}
-                            >
-                              <Check className="h-2.5 w-2.5" />
-                            </button>
+                            {email.has_attachments && (
+                              <Paperclip className="h-3 w-3 text-muted-foreground" aria-label="Has attachments" />
+                            )}
+                            {email.is_starred && (
+                              <Star className="h-3 w-3 fill-warning text-warning" aria-label="Starred" />
+                            )}
+                            {email.linked_task_id && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-success/12 px-1.5 py-0.5 text-[10px] font-medium text-success">
+                                <CheckSquare className="h-2.5 w-2.5" />
+                                Task
+                              </span>
+                            )}
                           </div>
                         </div>
-
-                        <p
-                          className={cn(
-                            "text-[13px] truncate leading-snug",
-                            email.is_read
-                              ? "font-normal text-foreground/85"
-                              : "font-semibold text-foreground",
-                          )}
-                        >
-                          {email.subject}
-                        </p>
-
-                        <p className="text-xs text-muted-foreground line-clamp-1">
-                          {email.snippet || email.body_text || "No preview"}
-                        </p>
-
-                        <div className="flex items-center gap-1.5 pt-1">
-                          <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                            <Mail className="h-2.5 w-2.5" />
-                            {acc?.provider === "gmail_oauth" ? "Gmail" : "Mail"}
-                          </span>
-                          {email.has_attachments && (
-                            <Paperclip className="h-3 w-3 text-muted-foreground" aria-label="Has attachments" />
-                          )}
-                          {email.is_starred && (
-                            <Star className="h-3 w-3 fill-warning text-warning" aria-label="Starred" />
-                          )}
-                          {email.linked_task_id && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-success/12 px-1.5 py-0.5 text-[10px] font-medium text-success">
-                              <CheckSquare className="h-2.5 w-2.5" />
-                              Task
-                            </span>
-                          )}
-                        </div>
                       </div>
-                    </div>
+                    </button>
 
-                    {/* Hover quick actions (Huly InboxCard quick star/archive) */}
-                    <div className="absolute right-2 bottom-2 hidden group-hover:flex items-center gap-0.5 rounded-md bg-muted/95 p-0.5">
+                    {/* Sibling 1-click done control (never nested inside a button role) */}
+                    <button
+                      type="button"
+                      data-testid={`inbox-done-${email.id}`}
+                      title={email.is_archived ? "Restore to Inbox" : "Mark done & archive"}
+                      aria-label={email.is_archived ? "Restore to Inbox" : "Mark done and archive"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void emailInbox.markEmailRead(email.id, true);
+                        void emailInbox.archiveEmail(email.id, !email.is_archived);
+                        toast.success(email.is_archived ? "Restored to Inbox" : "Marked done");
+                      }}
+                      className={cn(
+                        "absolute right-3 top-3.5 h-4 w-4 rounded-full border flex items-center justify-center transition-colors cursor-pointer",
+                        email.is_archived
+                          ? "border-success bg-success/15 text-success"
+                          : "border-border/90 text-transparent hover:border-success hover:text-success hover:bg-success/10",
+                      )}
+                    >
+                      <Check className="h-2.5 w-2.5" />
+                    </button>
+
+                    {/* Hover quick actions (sibling controls: star/archive) */}
+                    <div className="absolute right-2 bottom-2 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 rounded-md bg-muted/95 p-0.5">
                       <button
                         type="button"
                         title={email.is_starred ? "Unstar" : "Star"}
+                        aria-label={email.is_starred ? "Unstar email" : "Star email"}
                         onClick={(e) => {
                           e.stopPropagation();
                           void emailInbox.toggleEmailStar(email.id, !email.is_starred);
@@ -640,6 +645,7 @@ const InboxPage = () => {
                       <button
                         type="button"
                         title={email.is_archived ? "Unarchive" : "Archive"}
+                        aria-label={email.is_archived ? "Unarchive email" : "Archive email"}
                         onClick={(e) => {
                           e.stopPropagation();
                           void emailInbox.archiveEmail(email.id, !email.is_archived);
@@ -663,17 +669,8 @@ const InboxPage = () => {
               return (
                 <div
                   key={key}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => handleSelectItem(item)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      handleSelectItem(item);
-                    }
-                  }}
                   className={cn(
-                    "relative px-3.5 py-3 transition-colors cursor-pointer select-none",
+                    "relative transition-colors select-none",
                     selected ? "bg-accent/70" : "hover:bg-muted/50",
                   )}
                 >
@@ -683,53 +680,60 @@ const InboxPage = () => {
                       className="absolute left-0 top-0 bottom-0 w-[3px] bg-primary"
                     />
                   )}
-                  <div className="flex items-start gap-2.5">
-                    <div className="relative mt-0.5 shrink-0">
-                      <div className="h-8 w-8 rounded-full bg-muted text-foreground flex items-center justify-center">
-                        <Bell className="h-3.5 w-3.5" />
+                  <button
+                    type="button"
+                    onClick={() => handleSelectItem(item)}
+                    className={cn(
+                      "w-full text-left px-3.5 py-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50",
+                      !item.isRead && "pr-9",
+                    )}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <div className="relative mt-0.5 shrink-0">
+                        <div className="h-8 w-8 rounded-full bg-muted text-foreground flex items-center justify-center">
+                          <Bell className="h-3.5 w-3.5" />
+                        </div>
+                        {!item.isRead && (
+                          <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-inbox-notify ring-2 ring-card" />
+                        )}
                       </div>
-                      {!item.isRead && (
-                        <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-inbox-notify ring-2 ring-card" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium capitalize text-muted-foreground truncate">
-                          {n.notification_type.replace(/_/g, " ")}
-                        </span>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-[10px] font-mono-num text-muted-foreground">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium capitalize text-muted-foreground truncate">
+                            {n.notification_type.replace(/_/g, " ")}
+                          </span>
+                          <span className="text-[10px] font-mono-num text-muted-foreground shrink-0">
                             {shortDate(n.created_at)}
                           </span>
-                          {!item.isRead && (
-                            <button
-                              type="button"
-                              title="Mark as read"
-                              aria-label="Mark notification as read"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void markNotificationRead(n.id);
-                              }}
-                              className="h-4 w-4 rounded-full border border-border/90 text-transparent hover:border-success hover:text-success hover:bg-success/10 flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                              <Check className="h-2.5 w-2.5" />
-                            </button>
-                          )}
                         </div>
-                      </div>
-                      <p
-                        className={cn(
-                          "text-[13px] leading-snug line-clamp-2",
-                          item.isRead ? "font-normal text-foreground/85" : "font-semibold text-foreground",
+                        <p
+                          className={cn(
+                            "text-[13px] leading-snug line-clamp-2",
+                            item.isRead ? "font-normal text-foreground/85" : "font-semibold text-foreground",
+                          )}
+                        >
+                          {n.title}
+                        </p>
+                        {n.body && (
+                          <p className="text-xs text-muted-foreground line-clamp-1">{n.body}</p>
                         )}
-                      >
-                        {n.title}
-                      </p>
-                      {n.body && (
-                        <p className="text-xs text-muted-foreground line-clamp-1">{n.body}</p>
-                      )}
+                      </div>
                     </div>
-                  </div>
+                  </button>
+                  {!item.isRead && (
+                    <button
+                      type="button"
+                      title="Mark as read"
+                      aria-label="Mark notification as read"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void markNotificationRead(n.id);
+                      }}
+                      className="absolute right-3 top-3.5 h-4 w-4 rounded-full border border-border/90 text-transparent hover:border-success hover:text-success hover:bg-success/10 flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Check className="h-2.5 w-2.5" />
+                    </button>
+                  )}
                 </div>
               );
             })

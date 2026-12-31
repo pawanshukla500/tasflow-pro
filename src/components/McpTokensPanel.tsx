@@ -374,6 +374,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                 <button
                   key={provider.id}
                   type="button"
+                  aria-pressed={selected}
                   data-testid={`oauth-provider-${provider.id}`}
                   onClick={() => setSelectedOAuthProvider(provider.id)}
                   className={cn(

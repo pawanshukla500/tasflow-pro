@@ -22,7 +22,9 @@ const DEFAULT_SCOPES = [
   "projects:read",
   "projects:write",
   "inbox:read",
+  "inbox:write",
   "workflows:read",
+  "workflows:write",
 ];
 
 const corsHeaders = {
@@ -212,21 +214,32 @@ Deno.serve(async (req) => {
       return json({ error: "invalid_request", error_description: "PKCE code_challenge with S256 is required." }, 400);
     }
 
-    // Verify client if registered; allow pre-known ChatGPT/Claude/Grok IDs gracefully
-    const { data: registered } = await admin
+    // Require a dynamically registered OAuth client and exact redirect_uri match (RFC 6749 / OAuth 2.1).
+    const { data: registered, error: regErr } = await admin
       .from("mcp_oauth_clients")
       .select("client_name, provider_hint, redirect_uris")
       .eq("client_id", clientId)
       .maybeSingle();
 
-    if (registered && Array.isArray(registered.redirect_uris) && registered.redirect_uris.length > 0) {
-      if (!registered.redirect_uris.includes(redirectUri)) {
-        return json({ error: "invalid_redirect_uri", error_description: "redirect_uri is not registered for this client." }, 400);
-      }
+    if (regErr || !registered) {
+      return json(
+        {
+          error: "unauthorized_client",
+          error_description: "OAuth client is not registered. Complete client registration before authorizing.",
+        },
+        400,
+      );
     }
 
-    const clientName = registered?.client_name || String(body.client_name || clientId).slice(0, 100);
-    const providerHint = registered?.provider_hint || detectProviderHint(clientName, [redirectUri]);
+    if (!Array.isArray(registered.redirect_uris) || !registered.redirect_uris.includes(redirectUri)) {
+      return json(
+        { error: "invalid_redirect_uri", error_description: "redirect_uri is not registered for this client." },
+        400,
+      );
+    }
+
+    const clientName = registered.client_name || String(body.client_name || clientId).slice(0, 100);
+    const providerHint = registered.provider_hint || detectProviderHint(clientName, [redirectUri]);
 
     const { data: profile } = await admin
       .from("profiles")
@@ -272,8 +285,14 @@ Deno.serve(async (req) => {
       const redirectUri = String(body.redirect_uri || "").trim();
       const codeVerifier = String(body.code_verifier || "").trim();
 
-      if (!code || !codeVerifier) {
-        return json({ error: "invalid_request", error_description: "code and code_verifier are required." }, 400);
+      if (!code || !codeVerifier || !clientId || !redirectUri) {
+        return json(
+          {
+            error: "invalid_request",
+            error_description: "code, code_verifier, client_id, and redirect_uri are required.",
+          },
+          400,
+        );
       }
 
       const codeHash = await hashToken(code);
@@ -290,10 +309,10 @@ Deno.serve(async (req) => {
       if (new Date(row.expires_at).getTime() < Date.now()) {
         return json({ error: "invalid_grant", error_description: "Authorization code expired." }, 400);
       }
-      if (clientId && row.client_id !== clientId) {
+      if (row.client_id !== clientId) {
         return json({ error: "invalid_grant", error_description: "client_id mismatch." }, 400);
       }
-      if (redirectUri && row.redirect_uri !== redirectUri) {
+      if (row.redirect_uri !== redirectUri) {
         return json({ error: "invalid_grant", error_description: "redirect_uri mismatch." }, 400);
       }
 
@@ -302,11 +321,20 @@ Deno.serve(async (req) => {
         return json({ error: "invalid_grant", error_description: "PKCE code_verifier verification failed." }, 400);
       }
 
-      // Consume authorization code once
-      await admin
+      // Atomically consume authorization code once (guard against concurrent double-exchange).
+      const { data: consumedRows, error: consumeErr } = await admin
         .from("mcp_oauth_codes")
         .update({ consumed_at: new Date().toISOString() })
-        .eq("id", row.id);
+        .eq("id", row.id)
+        .is("consumed_at", null)
+        .select("id");
+
+      if (consumeErr || !consumedRows || consumedRows.length !== 1) {
+        return json(
+          { error: "invalid_grant", error_description: "Authorization code is invalid or already used." },
+          400,
+        );
+      }
 
       const accessToken = randomSecret(OAUTH_PREFIX, 32);
       const refreshToken = randomSecret("tfp_rt_", 32);

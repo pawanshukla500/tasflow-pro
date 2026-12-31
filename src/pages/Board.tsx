@@ -80,20 +80,17 @@ const PRIORITY_PILL_STYLE: Record<string, { label: string; cls: string }> = {
   P3: { label: "Low", cls: "huly-pill-p3" },
 };
 
-function boardTaskProgress(task: TaskRow): number {
+function boardTaskProgress(task: TaskRow): number | null {
   if (task.status === "done") return 100;
   if (
     typeof task.estimated_hours === "number" &&
     task.estimated_hours > 0 &&
     typeof task.logged_hours === "number" &&
-    task.logged_hours > 0
+    task.logged_hours >= 0
   ) {
-    return Math.min(95, Math.round((task.logged_hours / task.estimated_hours) * 100));
+    return Math.min(100, Math.round((task.logged_hours / task.estimated_hours) * 100));
   }
-  if (task.status === "pending_review" || task.status === "in_review") return 80;
-  if (task.status === "in_progress") return 45;
-  if (task.status === "blocked") return 25;
-  return 0;
+  return null;
 }
 
 type BoardViewMode = "user" | "department";
@@ -571,10 +568,16 @@ const Board = () => {
                         )}
                       </div>
 
-                      {/* Progress Ring + Issue Key */}
+                      {/* Progress Ring (only when backed by completion or logged/estimated hours) + Issue Key */}
                       <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <MiniProgressRing pct={pct} />
-                        <span className="font-mono-num text-foreground/85">{pct}%</span>
+                        {pct !== null ? (
+                          <>
+                            <MiniProgressRing pct={pct} />
+                            <span className="font-mono-num text-foreground/85">{pct}%</span>
+                          </>
+                        ) : (
+                          <HulyStatusIcon status={task.status} />
+                        )}
                         <span className="huly-mono-key text-[10.5px] ml-1">{issueKey}</span>
                       </div>
 

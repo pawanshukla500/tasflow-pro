@@ -16,6 +16,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
+  ArrowLeft,
   MessageSquarePlus,
   Send,
   Users,
@@ -327,7 +328,11 @@ export function TeamChatPanel() {
 
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden">
-      <div className="w-full md:w-[320px] border-r flex flex-col bg-card shrink-0">
+      <div
+        className={`${
+          activeConvo ? "hidden md:flex" : "flex"
+        } w-full md:w-[320px] border-r flex-col bg-card shrink-0`}
+      >
         <div className="px-3.5 h-[52px] border-b flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-foreground">Team Chat</h2>
           <Button size="sm" className="h-7 px-2.5 text-xs" onClick={() => setShowNew(true)}>
@@ -404,7 +409,11 @@ export function TeamChatPanel() {
         </div>
       </div>
 
-      <div className="hidden md:flex flex-1 flex-col min-w-0 bg-background">
+      <div
+        className={`${
+          activeConvo ? "flex" : "hidden md:flex"
+        } flex-1 flex-col min-w-0 bg-background`}
+      >
         {!activeConvo ? (
           <div className="flex-1 flex items-center justify-center text-center p-8">
             <div>
@@ -416,6 +425,16 @@ export function TeamChatPanel() {
         ) : (
           <>
             <div className="px-4 h-[52px] border-b bg-card flex items-center gap-2.5 shrink-0">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="md:hidden h-7 w-7 -ml-1 shrink-0"
+                onClick={() => setActiveConvoId(null)}
+                aria-label="Back to conversations"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Button>
               <div
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-[10px] font-semibold ${
                   activeConvo.is_group ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
@@ -448,7 +467,7 @@ export function TeamChatPanel() {
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
               {messages.length === 0 ? (
-                <p className="text-xs text-muted-foreground text-center py-8">No messages yet — start the thread.</p>
+                <p className="text-xs text-muted-foreground text-center py-8">No messages yet. Start the thread.</p>
               ) : (
                 messages.map((m) => {
                   const isMe = m.sender_id === user?.id;

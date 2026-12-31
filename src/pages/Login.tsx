@@ -51,7 +51,7 @@ const Login = () => {
   // If a Google user signed in (popup or redirect) and doesn't belong to an org yet,
   // smoothly present the 1-step workspace creation screen pre-filled with their Google profile.
   useEffect(() => {
-    if (user && !user.organization && user.roles.length === 0) {
+    if (user && user.needsOrganization) {
       const userEmail = user.email || "";
       setEmail(userEmail);
       setName(user.profile?.name || userEmail.split("@")[0] || "");
