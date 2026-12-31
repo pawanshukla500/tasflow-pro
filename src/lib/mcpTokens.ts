@@ -31,6 +31,7 @@ export interface McpOAuthEndpoints {
   protectedResourceMetadata: string;
   authServerMetadata: string;
   authorizeUrl: string;
+  approveUrl: string;
   tokenUrl: string;
   registrationUrl: string;
   scopes: string[];
@@ -59,6 +60,7 @@ export function mcpOAuthEndpoints(): McpOAuthEndpoints {
     protectedResourceMetadata: `${base}/.well-known/oauth-protected-resource`,
     authServerMetadata: `${appOrigin}/.well-known/oauth-authorization-server`,
     authorizeUrl: `${appOrigin}/oauth/authorize`,
+    approveUrl: `${base}/approve`,
     tokenUrl: `${base}/token`,
     registrationUrl: `${base}/register`,
     scopes: [
@@ -271,7 +273,7 @@ export async function approveMcpOAuthConsent(params: {
   if (!jwt) throw new Error("Sign in to approve OAuth access");
 
   const endpoints = mcpOAuthEndpoints();
-  const res = await fetch(`${endpoints.issuer}/approve`, {
+  const res = await fetch(endpoints.approveUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

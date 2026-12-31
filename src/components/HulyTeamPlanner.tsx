@@ -32,7 +32,7 @@ import {
   WORK_HOURS,
   type WorkSlot,
 } from "@/lib/timeBlocking";
-import { addDaysIST, formatDateIST, todayIST } from "@/lib/time";
+import { addDaysIST, formatDateIST, partsIST, todayIST } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -80,9 +80,11 @@ function googleEventSlot(ev: GoogleCalendarEvent): {
 } | null {
   if (ev.is_all_day || !ev.start_at) return null;
   const start = new Date(ev.start_at);
+  if (Number.isNaN(start.getTime())) return null;
   const end = ev.end_at ? new Date(ev.end_at) : new Date(start.getTime() + 60 * 60 * 1000);
-  const date = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`;
-  const startHour = start.getHours() + start.getMinutes() / 60;
+  const date = todayIST(start);
+  const p = partsIST(start);
+  const startHour = p.hour + p.minute / 60;
   const durationHours = Math.max(0.5, (end.getTime() - start.getTime()) / (60 * 60 * 1000));
   return { date, startHour, durationHours };
 }
@@ -240,7 +242,15 @@ export function HulyTeamPlanner({
 
   const handleCreateQuickSlotAtCell = (date: string, hour: number, member?: PlannerMember) => {
     const owner = member || { id: currentUserId, name: currentUserName };
-    const nextTodo = openTasks.find((t) => !scheduledTaskIds.has(t.id));
+    // Only pull an unscheduled task that belongs to this member (never reassign another teammate's task).
+    const nextTodo = openTasks.find((t) => {
+      if (scheduledTaskIds.has(t.id)) return false;
+      const assignees = t.assignees || [];
+      if (member) {
+        return assignees.some((a) => a.user_id === owner.id);
+      }
+      return assignees.length === 0 || assignees.some((a) => a.user_id === owner.id);
+    });
     if (nextTodo) {
       scheduleTaskAt(nextTodo, date, hour, owner);
       return;

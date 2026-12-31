@@ -83,6 +83,7 @@ describe("MCP client snippets", () => {
     const oauth = mcpOAuthEndpoints();
     expect(oauth.protectedResourceMetadata).toContain("/functions/v1/mcp-oauth/.well-known/oauth-protected-resource");
     expect(oauth.authServerMetadata).toBe(`${oauth.issuer}/.well-known/oauth-authorization-server`);
+    expect(oauth.approveUrl).toContain("/functions/v1/mcp-oauth/approve");
     expect(oauth.tokenUrl).toContain("/functions/v1/mcp-oauth/token");
     expect(oauth.registrationUrl).toContain("/functions/v1/mcp-oauth/register");
     expect(oauth.authorizeUrl).toContain("/oauth/authorize");

@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { WorkspaceNavProvider, useWorkspaceNav } from "@/contexts/WorkspaceNavContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
 import { useProjects } from "@/hooks/useProjects";
 import { useTasks, type TaskRow } from "@/hooks/useTasks";
 import { PrimaryAppRail } from "@/components/PrimaryAppRail";
@@ -520,7 +521,7 @@ function DevWorkspaceInner({
 }) {
   const { user } = useAuth();
   const { projects: liveProjects } = useProjects(false);
-  const { tasks: liveTasks, updateTaskStatus } = useTasks({ boundedMax: 200 });
+  const { tasks: liveTasks, updateTaskStatus, fetchTasks } = useTasks({ boundedMax: 200 });
   const { secondaryOpen, emailInbox, openConnectEmail } = useWorkspaceNav();
   const navigate = useNavigate();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -627,10 +628,20 @@ function DevWorkspaceInner({
     taskId: string,
     patch: { title?: string; description?: string; priority?: string; due_date?: string | null },
   ) => {
-    if (!hasLiveData) {
-      setSeedTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...patch } : t)));
+    if (hasLiveData) {
+      const { error } = await supabase.from("tasks").update(patch).eq("id", taskId);
+      if (error) {
+        toast.error(error.message || "Could not update issue");
+        return;
+      }
+      await fetchTasks();
+      setInspectTask((prev) => (prev && prev.id === taskId ? { ...prev, ...patch } : prev));
       toast.success("Issue updated");
+      return;
     }
+    setSeedTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...patch } : t)));
+    setInspectTask((prev) => (prev && prev.id === taskId ? { ...prev, ...patch } : prev));
+    toast.success("Issue updated");
   };
 
   const handleProjectTierChange = (projectId: string, tier: ProjectPriorityTier) => {

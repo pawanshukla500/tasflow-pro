@@ -17,6 +17,7 @@ import {
   Terminal,
   Wrench,
   ExternalLink,
+  AlertCircle,
   CheckCircle2,
   Sparkles,
   RefreshCw,
@@ -316,7 +317,11 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
               : "border-destructive/30 bg-destructive/10 text-destructive",
           )}
         >
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          {pingState === "ok" ? (
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          )}
           <span className="font-mono">{url}</span>
           <span className="ml-auto">{pingDetail}</span>
         </div>

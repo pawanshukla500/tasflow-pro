@@ -38,7 +38,7 @@ export interface AuthUser {
   profile: Tables<"profiles"> | null;
   organization: Organization | null;
   /** True only when profile & roles loaded cleanly and confirm no organization/roles exist yet. */
-  needsOrganization: boolean;
+  needsOrganization?: boolean;
   roles: AppRole[];
   managedDepartments: string[];
   departmentName: string | null;
@@ -79,6 +79,7 @@ interface AuthContextType {
   isManager: boolean;
   /** Manager, HR, or leadership */
   isManagerOrAbove: boolean;
+  managedDepartments: string[];
   accessScope: AccessScope;
   canManageDept: (deptId: string) => boolean;
   refetchProfile: () => Promise<void>;
@@ -435,8 +436,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isDeptManager = isDepartmentManager(roles);
   const isHR = isHRMember(roles);
   const isOrgAdmin = isAdminOrMD;
+  const managedDepartments = user?.managedDepartments ?? [];
   const accessScope = resolveAccessScope(user);
-  const canManageDept = (deptId: string) => isAdminOrMD || user?.managedDepartments.includes(deptId) || false;
+  const canManageDept = (deptId: string) => isAdminOrMD || managedDepartments.includes(deptId);
 
   return (
     <AuthContext.Provider value={{
@@ -445,6 +447,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       hasFullAccess: isAdminOrMD,
       isManager: isDeptManager,
       isManagerOrAbove: isManagerOrAbove(roles),
+      managedDepartments,
       accessScope,
       canManageDept, refetchProfile,
     }}>

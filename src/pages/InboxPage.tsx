@@ -238,7 +238,7 @@ const InboxPage = () => {
       if (items.length === 0) return;
       const idx = selectedItem ? items.findIndex((i) => itemKey(i) === itemKey(selectedItem)) : -1;
 
-      const scrollKeyIntoView = (targetItem: FeedItem) => {
+      const scrollKeyIntoView = (targetItem: UnifiedInboxItem) => {
         const key = itemKey(targetItem);
         const el = document.querySelector(`[data-inbox-key="${CSS.escape ? CSS.escape(key) : key}"]`);
         if (el instanceof HTMLElement && typeof el.scrollIntoView === "function") {
