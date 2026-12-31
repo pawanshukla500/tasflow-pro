@@ -647,8 +647,11 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
           <div className="huly-panel p-4 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
               <div className="space-y-1.5">
-                <Label className="text-xs">New coding agent token name</Label>
+                <Label htmlFor="mcp-token-name" className="text-xs">
+                  New coding agent token name
+                </Label>
                 <Input
+                  id="mcp-token-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Cursor, Claude Code, Antigravity"
@@ -657,9 +660,11 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Expires</Label>
+                <Label htmlFor="mcp-token-expiry" className="text-xs">
+                  Expires
+                </Label>
                 <Select value={expiry} onValueChange={setExpiry}>
-                  <SelectTrigger className="w-32 h-8 text-xs">
+                  <SelectTrigger id="mcp-token-expiry" className="w-32 h-8 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

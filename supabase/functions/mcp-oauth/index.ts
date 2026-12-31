@@ -163,7 +163,27 @@ Deno.serve(async (req) => {
 
     const clientId = randomSecret("tfp_cli_", 16);
     const providerHint = detectProviderHint(clientName, redirectUris);
-    const scope = String(body.scope || DEFAULT_SCOPES.join(" ")).trim();
+    const rawScope = String(body.scope || "").trim();
+    const requestedScopes = rawScope
+      ? rawScope
+          .split(/[\s,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [...DEFAULT_SCOPES];
+    const invalidScopes = requestedScopes.filter((s) => !DEFAULT_SCOPES.includes(s));
+    if (requestedScopes.length === 0 || invalidScopes.length > 0) {
+      return json(
+        {
+          error: "invalid_scope",
+          error_description:
+            invalidScopes.length > 0
+              ? `Unsupported OAuth scope(s): ${invalidScopes.join(", ")}`
+              : "At least one supported OAuth scope is required.",
+        },
+        400,
+      );
+    }
+    const scope = Array.from(new Set(requestedScopes)).join(" ");
     const admin = adminClient();
 
     const { error } = await admin.from("mcp_oauth_clients").insert({
@@ -396,14 +416,19 @@ Deno.serve(async (req) => {
 
     if (grantType === "refresh_token") {
       const refresh = String(body.refresh_token || "").trim();
-      if (!refresh) {
-        return json({ error: "invalid_request", error_description: "refresh_token is required." }, 400);
+      const clientId = String(body.client_id || "").trim();
+      if (!refresh || !clientId) {
+        return json(
+          { error: "invalid_request", error_description: "refresh_token and client_id are required." },
+          400,
+        );
       }
       const refreshHash = await hashToken(refresh);
       const { data: existing, error } = await admin
         .from("mcp_oauth_tokens")
         .select("*")
         .eq("refresh_token_hash", refreshHash)
+        .eq("client_id", clientId)
         .is("revoked_at", null)
         .maybeSingle();
 
@@ -426,6 +451,7 @@ Deno.serve(async (req) => {
           last_used_at: new Date().toISOString(),
         })
         .eq("id", existing.id)
+        .eq("client_id", clientId)
         .eq("refresh_token_hash", refreshHash)
         .is("revoked_at", null)
         .select("id");

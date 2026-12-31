@@ -161,8 +161,24 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
 
   const toggleSync = useCallback(
     async (accountId: string, syncEnabled: boolean) => {
-      setAccounts((prev) => prev.map((a) => (a.id === accountId ? { ...a, sync_enabled: syncEnabled } : a)));
-      await toggleEmailAccountSync(accountId, syncEnabled, backendMode);
+      let previous: boolean | undefined;
+      setAccounts((prev) =>
+        prev.map((a) => {
+          if (a.id !== accountId) return a;
+          previous = a.sync_enabled;
+          return { ...a, sync_enabled: syncEnabled };
+        }),
+      );
+      try {
+        await toggleEmailAccountSync(accountId, syncEnabled, backendMode);
+      } catch (err) {
+        if (previous !== undefined) {
+          setAccounts((prev) =>
+            prev.map((a) => (a.id === accountId ? { ...a, sync_enabled: previous! } : a)),
+          );
+        }
+        throw err;
+      }
     },
     [backendMode],
   );

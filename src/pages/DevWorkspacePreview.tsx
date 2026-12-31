@@ -1144,8 +1144,8 @@ function DevWorkspaceInner({
                   Open Team Planner
                 </Button>
               </header>
-              <div className="flex-1 min-h-0 flex overflow-hidden">
-                <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+              <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+                <div className="lg:flex-1 lg:overflow-y-auto p-4 sm:p-5">
                   <div className="huly-panel overflow-x-auto">
                     <div className="min-w-[680px] divide-y divide-border/60">
                     <div className="grid grid-cols-[minmax(0,1.4fr)_136px_136px_184px_92px] gap-3 px-4 py-2 huly-list-subheader text-xs font-medium text-muted-foreground">
@@ -1220,7 +1220,7 @@ function DevWorkspaceInner({
                     (t) => t.status !== "done" && t.assignees.some((a) => a.user_id === member.id),
                   );
                   return (
-                    <aside className="hidden lg:flex w-80 shrink-0 border-l border-border/70 bg-card/45 flex-col p-4 space-y-4 overflow-y-auto">
+                    <aside className="flex w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-border/70 bg-card/45 flex-col p-4 space-y-4 lg:overflow-y-auto">
                       <div>
                         <p className="text-sm font-semibold text-foreground">{member.name}</p>
                         <p className="text-xs text-muted-foreground">{member.position} · {member.department}</p>

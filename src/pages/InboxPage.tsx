@@ -446,6 +446,7 @@ const InboxPage = () => {
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() =>
                     setInboxFilter({
                       stream: tab.id,

@@ -82,18 +82,9 @@ export default function McpOAuthAuthorizePage() {
       navigate(-1);
       return;
     }
-    if (redirectUri) {
-      try {
-        const target = new URL(redirectUri);
-        target.searchParams.set("error", "access_denied");
-        if (state) target.searchParams.set("state", state);
-        window.location.assign(target.toString());
-        return;
-      } catch {
-        // fallback below
-      }
-    }
-    navigate("/");
+    // Never redirect to an unvalidated query-string redirect_uri on deny (RFC 6749 §4.1.2.1 open-redirect safety).
+    toast.info("Authorization request denied.");
+    navigate("/", { replace: true });
   };
 
   return (
