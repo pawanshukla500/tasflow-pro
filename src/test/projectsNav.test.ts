@@ -5,21 +5,21 @@ import { describe, expect, it } from "vitest";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-describe("projects replace inbox", () => {
-  it("puts Projects in the workspace nav and drops Inbox", () => {
-    const sidebar = readFileSync(resolve(root, "src/components/AppSidebar.tsx"), "utf8");
-    expect(sidebar).toContain('label: "Projects"');
-    expect(sidebar).toContain('path: "/projects"');
-    expect(sidebar).not.toMatch(/label:\s*"Inbox"/);
-    expect(sidebar).not.toContain('path: "/inbox"');
+describe("workspace navigation with projects and unified inbox", () => {
+  it("exposes both Projects and Inbox in the Huly dual-sidebar primary rail model", () => {
+    const navModel = readFileSync(resolve(root, "src/lib/workspaceNav.ts"), "utf8");
+    expect(navModel).toContain('label: "Projects"');
+    expect(navModel).toContain('defaultPath: "/projects"');
+    expect(navModel).toContain('label: "Inbox"');
+    expect(navModel).toContain('defaultPath: "/inbox"');
   });
 
-  it("routes /projects and redirects /inbox", () => {
+  it("routes /projects, /projects/:id, and /inbox to first-class pages", () => {
     const app = readFileSync(resolve(root, "src/App.tsx"), "utf8");
     expect(app).toContain('path="/projects"');
     expect(app).toContain('path="/projects/:id"');
-    expect(app).toMatch(/path="\/inbox"[^>]*Navigate to="\/projects"/);
-    expect(app).not.toContain("InboxPage");
+    expect(app).toContain('path="/inbox"');
+    expect(app).toContain("InboxPage");
   });
 
   it("exposes project MCP tools", () => {

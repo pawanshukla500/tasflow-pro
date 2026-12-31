@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { format } from "date-fns";
-import { X, CalendarIcon, ShieldCheck, Send, CheckCircle, XCircle, Clock, Sparkles, Loader2 } from "lucide-react";
+import { addDays, format, startOfDay } from "date-fns";
+import { X, CalendarIcon, ShieldCheck, Send, CheckCircle, XCircle, Clock, Sparkles, Loader2, Search, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +11,8 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeEdgeFunction } from "@/lib/edgeFunctions";
+import { SEND_EMAIL_ON_TASK_CREATE } from "@/lib/taskAssignmentNotify";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import type { TaskRow } from "@/hooks/useTasks";
@@ -20,6 +22,7 @@ import SubtaskEditor, { type SubtaskDraft } from "@/components/SubtaskEditor";
 import TaskReviewDialog from "@/components/TaskReviewDialog";
 import { ExtendTaskDueDateDialog } from "@/components/ExtendTaskDueDateDialog";
 import { EntityLookupField, EntityLinkPreview } from "@/components/EntityLookupField";
+import { HulyPriorityIcon, HulyStatusIcon, ProjectGlyph } from "@/components/HulyIcons";
 import { useProjectSections } from "@/hooks/useProjectSections";
 import { resolveTaskContainerAssignment, sectionIdForProject } from "@/lib/projectLookup";
 import { isUnknownColumnError, omitTaskHourColumns, parseNonNegativeNumber } from "@/lib/projectBudget";
@@ -40,12 +43,17 @@ interface EditTaskModalProps {
 }
 
 type Priority = "critical" | "high" | "medium" | "low";
-const priorities: Priority[] = ["critical", "high", "medium", "low"];
+const priorities: { value: Priority; tier: "P0" | "P1" | "P2" | "P3"; label: string }[] = [
+  { value: "critical", tier: "P0", label: "P0 Critical" },
+  { value: "high", tier: "P1", label: "P1 High" },
+  { value: "medium", tier: "P2", label: "P2 Standard" },
+  { value: "low", tier: "P3", label: "P3 Low" },
+];
 const priorityColorMap: Record<Priority, string> = {
-  critical: "bg-destructive text-destructive-foreground",
-  high: "bg-warning text-warning-foreground",
-  medium: "bg-primary text-primary-foreground",
-  low: "bg-success text-success-foreground",
+  critical: "huly-tier-p0 border font-semibold",
+  high: "huly-tier-p1 border font-semibold",
+  medium: "huly-tier-p2 border font-semibold",
+  low: "huly-tier-p3 border font-semibold",
 };
 
 const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
@@ -76,8 +84,9 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
   const [saving, setSaving] = useState(false);
   const [reviewMode, setReviewMode] = useState<"submit" | "approve" | "reject" | null>(null);
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
-  const [projects, setProjects] = useState<{ id: string; name: string; icon: string }[]>([]);
+  const [projects, setProjects] = useState<{ id: string; name: string; icon: string; color?: string }[]>([]);
   const [users, setUsers] = useState<{ id: string; name: string; department_id: string | null }[]>([]);
+  const [assigneeSearch, setAssigneeSearch] = useState("");
   const { sections, loading: sectionsLoading } = useProjectSections(projectId || undefined);
   const [subtasks, setSubtasks] = useState<SubtaskDraft[]>([]);
   const [showExtendDue, setShowExtendDue] = useState(false);
@@ -111,20 +120,20 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
     Promise.all([
       supabase.from("departments").select("id, name").order("name"),
       supabase.from("profiles").select("id, name, department_id").eq("active", true).order("name"),
-      supabase.from("projects").select("id, name, icon").eq("status", "active").order("name"),
+      supabase.from("projects").select("id, name, icon, color").eq("status", "active").order("name"),
       supabase.from("task_subtasks").select("id, title, completed, position").eq("task_id", task.id).order("position"),
       supabase.from("task_due_date_events").select("old_due_date, new_due_date, reason, created_at").eq("task_id", task.id).order("created_at", { ascending: false }).limit(5),
     ]).then(async ([d, u, p, st, ext]) => {
       setDepartments(d.data || []);
       setUsers(u.data || []);
-      const list = [...((p.data || []) as { id: string; name: string; icon: string }[])];
+      const list = [...((p.data || []) as { id: string; name: string; icon: string; color?: string }[])];
       if (task.project_id && !list.some((row) => row.id === task.project_id)) {
         const { data: current } = await supabase
           .from("projects")
-          .select("id, name, icon")
+          .select("id, name, icon, color")
           .eq("id", task.project_id)
           .maybeSingle();
-        if (current) list.push(current as { id: string; name: string; icon: string });
+        if (current) list.push(current as { id: string; name: string; icon: string; color?: string });
       }
       setProjects(list);
       if (!subtasksDirty.current) {
@@ -218,6 +227,19 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
         const rows = toAdd.map((uid) => ({ task_id: task.id, user_id: uid }));
         const { error: insErr } = await supabase.from("task_assignees").insert(rows);
         if (insErr) throw insErr;
+        // Notify newly added assignees via email, WhatsApp, and in-app notification.
+        try {
+          await invokeEdgeFunction("notify-task-assigned", {
+            body: {
+              taskId: task.id,
+              assigneeUserIds: toAdd,
+              assignedByName: user?.profile?.name || user?.email || "A teammate",
+              sendEmail: SEND_EMAIL_ON_TASK_CREATE,
+            },
+          });
+        } catch (notifyErr) {
+          console.warn("notify-task-assigned on reassignment failed", notifyErr);
+        }
       }
 
       const existingIds = new Set(subtasks.filter((s) => s.id).map((s) => s.id as string));
@@ -246,7 +268,11 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
         }
       }
 
-      toast.success("Task updated");
+      toast.success(
+        toAdd.length > 0
+          ? `Task updated and ${toAdd.length} new assignee${toAdd.length === 1 ? "" : "s"} notified`
+          : "Task updated",
+      );
       onSaved?.();
       onClose();
     } catch (err: unknown) {
@@ -323,10 +349,10 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
     <>
       <div className="modal-scrim" onClick={onClose} />
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="bg-card rounded-2xl border border-border/80 shadow-2xl w-full max-w-6xl h-[min(92vh,52rem)] max-h-[92vh] flex flex-col animate-fade-in overflow-hidden">
+        <div className="bg-card rounded-xl border border-border w-full max-w-6xl h-[min(92vh,52rem)] max-h-[92vh] flex flex-col animate-fade-in overflow-hidden">
           <div className="flex items-start justify-between gap-3 border-b px-4 py-3">
             <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              <p className="text-xs font-medium text-muted-foreground">
                 {canEdit ? "Edit task" : "View task"}
               </p>
               <h2 className="truncate text-lg font-semibold text-foreground">{title.trim() || "Untitled task"}</h2>
@@ -337,8 +363,30 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
             <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></Button>
           </div>
 
+          {/* 1-click quick status bar for fast task updates */}
+          <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/25 px-4 py-2">
+            <span className="text-xs text-muted-foreground mr-1">Status:</span>
+            {statusOptions.map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={status === s}
+                onClick={() => setStatus(s)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                  status === s
+                    ? "border-primary bg-primary/12 text-primary"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <HulyStatusIcon status={s} />
+                <span>{TASK_STATUS_LABELS[s] || s}</span>
+              </button>
+            ))}
+          </div>
+
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(18.5rem,24rem)]">
-            <div className="flex gap-1 border-b bg-card px-4 py-2 lg:hidden" role="tablist" aria-label="Task sections">
+            <div className="flex gap-1 border-b px-4 py-2 lg:hidden" role="tablist" aria-label="Task sections">
               {([
                 ["details", "Details"],
                 ["discussion", "Discussion"],
@@ -360,13 +408,13 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
             </div>
           <div className={cn("min-h-0 flex-1 space-y-4 overflow-y-auto p-4", pane === "discussion" && "hidden lg:block")}>
             {task.requires_review && (
-              <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+              <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
                 <ShieldCheck className="h-4 w-4 shrink-0" />
                 Audit/review required before this task can be marked complete.
               </div>
             )}
             {task.status === "pending_review" && (
-              <Badge variant="outline" className="text-amber-600 border-amber-500/40">
+              <Badge variant="outline" className="text-warning border-warning/40">
                 Pending Review
               </Badge>
             )}
@@ -436,7 +484,18 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
 
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Assign To *</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>Assign To *</Label>
+                  {canEdit && user?.id && users.some((u) => u.id === user.id) && !assignees.includes(user.id) && (
+                    <button
+                      type="button"
+                      onClick={() => setAssignees((prev) => [...prev, user.id])}
+                      className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                    >
+                      + Assign to me
+                    </button>
+                  )}
+                </div>
                 {canEdit ? (
                   <Popover>
                     <PopoverTrigger asChild>
@@ -445,34 +504,68 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
                           <span className="text-muted-foreground">Select doer</span>
                         ) : (
                           <div className="flex flex-wrap gap-1">
-                            {assignees.map((id) => {
-                              const u = users.find((x) => x.id === id);
-                              return <Badge key={id} variant="secondary" className="text-xs">{assigneeName(id)}</Badge>;
-                            })}
+                            {assignees.map((id) => (
+                              <Badge key={id} variant="secondary" className="text-xs gap-1 pr-1">
+                                <span>{assigneeName(id)}</span>
+                                <span
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-label={`Remove ${assigneeName(id)}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setAssignees((prev) => prev.filter((x) => x !== id));
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setAssignees((prev) => prev.filter((x) => x !== id));
+                                    }
+                                  }}
+                                  className="rounded hover:bg-muted-foreground/20 p-0.5 cursor-pointer"
+                                >
+                                  <X className="h-2.5 w-2.5" />
+                                </span>
+                              </Badge>
+                            ))}
                           </div>
                         )}
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent className="w-[--radix-popover-trigger-width] p-0 max-h-64 overflow-y-auto" align="start">
-                      <div className="p-2 space-y-1">
-                        {users.map((u) => {
-                          const checked = assignees.includes(u.id);
-                          return (
-                            <label key={u.id} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted cursor-pointer">
-                              <Checkbox
-                                checked={checked}
-                                onCheckedChange={(c) => {
-                                  setAssignees((prev) => {
-                                    const nextSel = c ? [...prev, u.id] : prev.filter((x) => x !== u.id);
-                                    if (c && u.department_id) setDeptId(u.department_id);
-                                    return nextSel;
-                                  });
-                                }}
-                              />
-                              <span className="text-sm">{u.name}</span>
-                            </label>
-                          );
-                        })}
+                    <PopoverContent className="w-[--radix-popover-trigger-width] p-0 max-h-72 overflow-hidden flex flex-col" align="start">
+                      <div className="p-2 border-b">
+                        <div className="relative">
+                          <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                          <Input
+                            placeholder="Search team members…"
+                            value={assigneeSearch}
+                            onChange={(e) => setAssigneeSearch(e.target.value)}
+                            className="pl-8 h-8 text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="p-2 space-y-1 overflow-y-auto flex-1">
+                        {users
+                          .filter((u) => u.name.toLowerCase().includes(assigneeSearch.toLowerCase()))
+                          .map((u) => {
+                            const checked = assignees.includes(u.id);
+                            return (
+                              <label key={u.id} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted cursor-pointer">
+                                <Checkbox
+                                  checked={checked}
+                                  onCheckedChange={(c) => {
+                                    setAssignees((prev) => {
+                                      const nextSel = c ? [...prev, u.id] : prev.filter((x) => x !== u.id);
+                                      if (c && u.department_id) setDeptId(u.department_id);
+                                      return nextSel;
+                                    });
+                                  }}
+                                />
+                                <span className="text-sm">{u.name}</span>
+                                {checked && <Check className="h-3.5 w-3.5 ml-auto text-primary" />}
+                              </label>
+                            );
+                          })}
                       </div>
                     </PopoverContent>
                   </Popover>
@@ -512,7 +605,12 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
                     <SelectContent>
                       <SelectItem value="none">No project</SelectItem>
                       {projects.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>{p.icon} {p.name}</SelectItem>
+                        <SelectItem key={p.id} value={p.id}>
+                          <span className="inline-flex items-center gap-2">
+                            <ProjectGlyph icon={p.icon} color={p.color} className="h-3.5 w-3.5 shrink-0" />
+                            <span>{p.name}</span>
+                          </span>
+                        </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
@@ -574,19 +672,24 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
             </div>
 
             <div className="space-y-2">
-              <Label>Priority</Label>
+              <Label>Priority (P0 to P3)</Label>
               {canEdit ? (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {priorities.map((p) => (
                     <button
-                      key={p}
+                      key={p.value}
                       type="button"
-                      onClick={() => setPriority(p)}
+                      onClick={() => setPriority(p.value)}
                       className={cn(
-                        "px-3 py-1.5 rounded-md text-xs font-medium capitalize transition-all",
-                        priority === p ? priorityColorMap[p] : "bg-muted text-muted-foreground hover:bg-muted/80",
+                        "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-colors cursor-pointer",
+                        priority === p.value
+                          ? priorityColorMap[p.value]
+                          : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
                       )}
-                    >{p}</button>
+                    >
+                      <HulyPriorityIcon priority={p.tier} />
+                      <span>{p.label}</span>
+                    </button>
                   ))}
                 </div>
               ) : (
@@ -598,17 +701,44 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
               <div className="space-y-2">
                 <Label>Due Date</Label>
                 {canEdit ? (
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button variant="outline" className={cn("w-full justify-start text-left font-normal", !dueDate && "text-muted-foreground")}>
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {dueDate ? format(dueDate, "PPP") : <span>Pick a date</span>}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0" align="start">
-                      <Calendar mode="single" selected={dueDate} onSelect={setDueDate} initialFocus className={cn("p-3 pointer-events-auto")} />
-                    </PopoverContent>
-                  </Popover>
+                  <div className="space-y-1.5">
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button variant="outline" className={cn("w-full justify-start text-left font-normal", !dueDate && "text-muted-foreground")}>
+                          <CalendarIcon className="mr-2 h-4 w-4" />
+                          {dueDate ? format(dueDate, "PPP") : <span>Pick a date</span>}
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-auto p-0" align="start">
+                        <Calendar mode="single" selected={dueDate} onSelect={setDueDate} initialFocus className={cn("p-3 pointer-events-auto")} />
+                      </PopoverContent>
+                    </Popover>
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        { label: "Today", offset: 0 },
+                        { label: "Tomorrow", offset: 1 },
+                        { label: "+7d", offset: 7 },
+                      ].map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          onClick={() => setDueDate(addDays(startOfDay(new Date()), chip.offset))}
+                          className="rounded border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors cursor-pointer"
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                      {dueDate && (
+                        <button
+                          type="button"
+                          onClick={() => setDueDate(undefined)}
+                          className="rounded border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:text-destructive transition-colors cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 ) : (
                   <div className="space-y-2">
                     <Input value={displayDueDate || "—"} disabled />
@@ -749,7 +879,7 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t bg-card px-4 py-3">
+          <div className="flex items-center justify-end gap-2 border-t px-4 py-3">
             <Button variant="outline" className="h-11" onClick={onClose}>Cancel</Button>
             <Button className="h-11" onClick={handleSave} disabled={saving || (canEdit && assignees.length === 0)}>
               {saving ? "Saving…" : canEdit ? "Save changes" : "Update status"}

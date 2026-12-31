@@ -4,6 +4,16 @@ import { assigneeIdsForCaller } from "./assign.ts";
 
 const STATUSES = ["todo", "in_progress", "in_review", "done", "blocked"];
 const PRIORITIES = ["low", "medium", "high", "urgent"];
+const PRIORITY_INPUT_ENUM = ["P0", "P1", "P2", "P3", "urgent", "critical", "high", "medium", "low"];
+
+function normalizeDbPriority(raw: unknown): string | null {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "p0" || s === "urgent" || s === "critical") return "urgent";
+  if (s === "p1" || s === "high") return "high";
+  if (s === "p2" || s === "medium") return "medium";
+  if (s === "p3" || s === "low") return "low";
+  return null;
+}
 
 const EMBED = `
   id, title, description, status, priority, due_date, start_date,
@@ -119,7 +129,7 @@ export const taskTools: McpTool[] = [
       "List tasks visible to the current user (scoped by their role). Optional filters by status, priority, department, or project. Paginated (default 50, max 100).",
     inputSchema: objectSchema({
       status: { type: "string", enum: STATUSES, description: "Filter by task status." },
-      priority: { type: "string", enum: PRIORITIES, description: "Filter by priority." },
+      priority: { type: "string", enum: PRIORITY_INPUT_ENUM, description: "Filter by priority (P0/urgent, P1/high, P2/medium, P3/low)." },
       department_id: { type: "string", description: "Filter by department UUID." },
       project_id: { type: "string", description: "Filter by project UUID." },
       limit: { type: "number", description: "Max rows (default 50, max 100)." },
@@ -134,7 +144,8 @@ export const taskTools: McpTool[] = [
           // deno-lint-ignore no-explicit-any
           let qq: any = q;
           if (args.status) qq = qq.eq("status", String(args.status));
-          if (args.priority) qq = qq.eq("priority", String(args.priority));
+          const normP = normalizeDbPriority(args.priority);
+          if (normP) qq = qq.eq("priority", normP);
           if (args.department_id) qq = qq.eq("department_id", String(args.department_id));
           if (args.project_id) qq = qq.eq("project_id", String(args.project_id));
           return qq.range(offset, offset + limit - 1);
@@ -195,7 +206,7 @@ export const taskTools: McpTool[] = [
         title: { type: "string" },
         description: { type: "string" },
         status: { type: "string", enum: STATUSES, description: "Default 'todo'." },
-        priority: { type: "string", enum: PRIORITIES, description: "Default 'medium'." },
+        priority: { type: "string", enum: PRIORITY_INPUT_ENUM, description: "Default 'medium' (accepts P0–P3 or urgent/high/medium/low)." },
         due_date: { type: "string", description: "ISO date (YYYY-MM-DD)." },
         department_id: {
           type: "string",
@@ -224,7 +235,7 @@ export const taskTools: McpTool[] = [
       const { data: profile } = await client
         .from("profiles").select("department_id, organization_id").eq("id", userId).maybeSingle();
       const status = STATUSES.includes(String(args.status || "")) ? String(args.status) : "todo";
-      const priority = PRIORITIES.includes(String(args.priority || "")) ? String(args.priority) : "medium";
+      const priority = normalizeDbPriority(args.priority) || "medium";
       const orgId = profile?.organization_id ?? organizationId ?? null;
       let projectId: string | null = null;
       if (args.project_id) {
@@ -278,7 +289,7 @@ export const taskTools: McpTool[] = [
         title: { type: "string" },
         description: { type: "string" },
         status: { type: "string", enum: STATUSES },
-        priority: { type: "string", enum: PRIORITIES },
+        priority: { type: "string", enum: PRIORITY_INPUT_ENUM },
         due_date: { type: "string" },
         project_id: { type: "string", description: "Project UUID, or empty string to clear." },
         blocked_by: { type: "array", items: { type: "string" } },
@@ -291,7 +302,8 @@ export const taskTools: McpTool[] = [
       if (args.title != null) patch.title = String(args.title).trim();
       if (args.description != null) patch.description = String(args.description);
       if (args.status != null && STATUSES.includes(String(args.status))) patch.status = String(args.status);
-      if (args.priority != null && PRIORITIES.includes(String(args.priority))) patch.priority = String(args.priority);
+      const normPatchPriority = normalizeDbPriority(args.priority);
+      if (args.priority != null && normPatchPriority) patch.priority = normPatchPriority;
       if (args.due_date != null) patch.due_date = String(args.due_date);
       if (args.project_id != null) patch.project_id = String(args.project_id) || null;
       if (Array.isArray(args.blocked_by)) patch.blocked_by = args.blocked_by.map(String);

@@ -241,6 +241,16 @@ Deno.serve(async (req) => {
       url: `${appUrl}/my-tasks?task=${t.id}`,
     });
 
+    const next7Days = Array.from({ length: 7 }, (_, idx) => istAddDays(today, idx));
+    const dueByDate = next7Days.map((ymd) => ({
+      dateLabel: new Date(`${ymd}T12:00:00+05:30`).toLocaleDateString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "numeric",
+        month: "short",
+      }),
+      primary: allTasks.filter((t) => t.due_date === ymd).length,
+    }));
+
     const dispatch = emailWanted
       ? await dispatchTransactionalEmail({
           supabaseUrl,
@@ -249,7 +259,7 @@ Deno.serve(async (req) => {
           recipientEmail: profile.email,
           idempotencyKey: `${digestKey}-${profile.id}`,
           templateData: {
-            title: `Your daily summary — ${allTasks.length} task${allTasks.length === 1 ? "" : "s"}, ${workflowItems.length} workflow${workflowItems.length === 1 ? "" : "s"}`,
+            title: `Your daily summary: ${allTasks.length} task${allTasks.length === 1 ? "" : "s"}, ${workflowItems.length} workflow${workflowItems.length === 1 ? "" : "s"}`,
             recipientName: profile.name,
             dateLabel,
             delayed: delayed.map(fmt),
@@ -259,6 +269,7 @@ Deno.serve(async (req) => {
             highCount,
             mediumCount,
             lowCount,
+            dueByDate,
             workflowItems: activeWorkflows.map(({ overdue: _, ...w }) => w),
             overdueWorkflows: overdueWorkflows.map(({ overdue: _, ...w }) => w),
           },

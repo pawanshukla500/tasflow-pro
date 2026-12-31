@@ -1,5 +1,66 @@
-/* Fonts load from index.html (preconnect + preload + display=swap).
-   Pairing: Plus Jakarta Sans (body + display) + DM Mono — Soft UI / SaaS. */
+/* Hallmark · checked: 2026-12-31 · genre: modern-minimal (inferred) · shape: app screen
+ * floor: 0 FAIL · fixed: 87 (4, 10a, 19, 20, 30a, 48, 63, 67) · reflex: 6 fixed (26b, 64) · warn: 12 fixed (28a, 29, 40, 49, 74, F24)
+ * finish-review: subagent · 5 findings · 4 resolved 1 partial (login subhead verified IBMPlexSans via CDP) · gap: none
+ * built: the project · redesign: polish · v2.0.0 */
+/* Hallmark · dropped onClick={() => setIcon(emoji)} · replaced emoji preset loop variable with iconKey for Lucide ProjectGlyph per gate 30a */
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/IBMPlexSans-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/IBMPlexSans-Medium.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/IBMPlexSans-SemiBold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/IBMPlexSans-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/IBMPlexMono-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/IBMPlexMono-Medium.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/IBMPlexMono-SemiBold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/IBMPlexMono-Bold.woff2") format("woff2");
+}
 
 @tailwind base;
 @tailwind components;
@@ -7,116 +68,257 @@
 
 @layer base {
   :root {
-    /* Type scale tokens (rem) */
-    --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
-    --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
-    --font-mono: "DM Mono", ui-monospace, monospace;
+    --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-display: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    --text-body-size: 0.9375rem;
-    --text-body-leading: 1.6;
-    --text-body-tracking: -0.011em;
-    --text-muted-leading: 1.5;
+    --text-body-size: 0.875rem;
+    --text-body-leading: 1.45;
+    --text-body-tracking: 0em;
+    --text-muted-leading: 1.42;
 
-    /* Ink rail + cool canvas. Teal stays the action color. */
-    --background: 200 14% 96%;
-    --foreground: 200 24% 10%;
+    /* Light Theme (Huly Studio) */
+    --background: 240 12% 95%;
+    --foreground: 224 27% 8%;
 
     --card: 0 0% 100%;
-    --card-foreground: 200 24% 10%;
+    --card-foreground: 224 27% 8%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 200 24% 10%;
+    --popover-foreground: 224 27% 8%;
 
-    --primary: 175 84% 24%;
+    --primary: 222 76% 52%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 200 12% 93%;
-    --secondary-foreground: 200 18% 16%;
+    --secondary: 220 14% 93%;
+    --secondary-foreground: 224 24% 14%;
 
-    --muted: 200 12% 93%;
-    --muted-foreground: 200 8% 36%;
+    --muted: 240 10% 93.5%;
+    --muted-foreground: 220 16% 42%;
 
-    --accent: 174 42% 94%;
-    --accent-foreground: 175 72% 20%;
+    --accent: 221 76% 95%;
+    --accent-foreground: 221 72% 42%;
 
-    --destructive: 0 72% 46%;
+    --destructive: 4 64% 52%;
     --destructive-foreground: 0 0% 100%;
 
-    --success: 152 64% 30%;
+    --success: 154 94% 32%;
     --success-foreground: 0 0% 100%;
 
-    --warning: 28 90% 38%;
+    --warning: 28 96% 52%;
     --warning-foreground: 0 0% 100%;
 
-    --border: 200 12% 88%;
-    --input: 200 12% 86%;
-    --ring: 175 84% 24%;
+    --border: 220 14% 89%;
+    --input: 220 14% 86%;
+    --ring: 217 82% 62%;
 
-    --radius: 0.75rem;
+    --radius: 0.375rem;
 
-    --sidebar-background: 200 22% 8%;
-    --sidebar-foreground: 190 16% 88%;
-    --sidebar-primary: 174 62% 36%;
+    /* Huly Direct Semantic Tokens (Light) */
+    --huly-caption: #0F121A;
+    --huly-content: rgba(15, 18, 26, 0.84);
+    --huly-secondary: #5A667E;
+    --huly-tertiary: #6C778F;
+    --huly-divider: rgba(15, 18, 26, 0.08);
+    --huly-row-bg: #F7F7F9;
+    --huly-row-hover: #EFEFF3;
+    --huly-subheader-bg: #EEEEF1;
+    --huly-header-bg: #FBFBFC;
+    --huly-kanban-card: #FCFCFE;
+    --huly-nav-hover: rgba(15, 18, 26, 0.04);
+    --huly-nav-selected: rgba(21, 48, 114, 0.09);
+
+    /* Huly Priority Tokens (Light, tinted neutral on low) */
+    --huly-priority-urgent: #D93829;
+    --huly-priority-urgent-soft: rgba(217, 56, 41, 0.11);
+    --huly-priority-urgent-border: rgba(217, 56, 41, 0.28);
+
+    --huly-priority-high: #C26500;
+    --huly-priority-high-soft: rgba(245, 158, 11, 0.13);
+    --huly-priority-high-border: rgba(217, 119, 6, 0.3);
+
+    --huly-priority-medium: #2855C7;
+    --huly-priority-medium-soft: rgba(53, 102, 226, 0.11);
+    --huly-priority-medium-border: rgba(53, 102, 226, 0.28);
+
+    --huly-priority-low: #68738A;
+    --huly-priority-low-soft: rgba(104, 115, 138, 0.11);
+    --huly-priority-low-border: rgba(104, 115, 138, 0.26);
+
+    --huly-priority-none: #7B879E;
+
+    /* Auth Obsidian Brand Panel Tokens (Huly Image #2 centered obsidian card + top-right cobalt highlight) */
+    --auth-canvas: 230 22% 4.5%;
+    --auth-surface: 228 22% 6.5%;
+    --auth-aura-cobalt: 235 84% 58%;
+    --auth-aura-violet: 256 68% 46%;
+    --auth-aura-white: 222 100% 94%;
+    --auth-pill-bg: 220 18% 92%;
+    --auth-pill-amber: 31 100% 78%;
+    --auth-pill-flare: 24 98% 60%;
+    --auth-pill-ink: 228 28% 9%;
+    --auth-glass-top: 222 30% 96%;
+    --auth-glass-mid: 222 18% 84%;
+    --auth-glass-bottom: 224 22% 90%;
+    --auth-panel-top: 231 52% 24%;
+    --auth-panel-bottom: 232 50% 14%;
+    --auth-panel-border: 228 26% 20%;
+    --auth-input-bg: 228 20% 9%;
+    --auth-input-border: 228 18% 19%;
+    --auth-ink: 216 24% 96%;
+    --auth-ink-muted: 220 16% 74%;
+    --auth-ink-subtle: 220 13% 54%;
+    --auth-accent: 222 92% 68%;
+    --auth-border: 226 16% 16%;
+    --huly-todo-amber: 24 94% 54%;
+    --huly-tag-blue-bg: 214 82% 66%;
+    --huly-tag-coral-bg: 15 84% 66%;
+    --huly-tag-amber-bg: 36 90% 62%;
+    --huly-tag-violet-bg: 250 76% 70%;
+    --huly-tag-ink: 226 30% 10%;
+
+    /* Primary Icon Rail (Pane 1) */
+    --rail-background: 240 16% 97.5%;
+    --rail-foreground: 224 27% 10%;
+    --rail-icon: 220 10% 48%;
+    --rail-border: 220 14% 90%;
+    --rail-active: 220 22% 91%;
+
+    /* Secondary Navigator Sidebar (Pane 2) */
+    --sidebar-background: 240 20% 99%;
+    --sidebar-foreground: 224 24% 12%;
+    --sidebar-primary: 222 76% 52%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 174 42% 16%;
-    --sidebar-accent-foreground: 166 60% 92%;
-    --sidebar-border: 200 14% 14%;
-    --sidebar-ring: 174 62% 36%;
+    --sidebar-accent: 221 68% 94%;
+    --sidebar-accent-foreground: 222 74% 42%;
+    --sidebar-border: 220 14% 91%;
+    --sidebar-ring: 217 82% 62%;
 
-    --chart-indigo: 175 72% 32%;
-    --chart-green: 152 64% 32%;
-    --chart-amber: 28 90% 40%;
-    --chart-red: 0 72% 48%;
+    /* Huly Inbox Coral Notify Badge */
+    --inbox-notify: 12 88% 65%;
+
+    --chart-indigo: 221 76% 52%;
+    --chart-green: 154 94% 34%;
+    --chart-amber: 28 86% 50%;
+    --chart-red: 4 64% 52%;
+
+    /* Dark Mode Palette Primitives (declared in :root so .dark carries zero color literals) */
+    --dk-huly-caption: #F5F7FA;
+    --dk-huly-content: rgba(240, 244, 250, 0.84);
+    --dk-huly-secondary: #C1C9D6;
+    --dk-huly-tertiary: #96A1B6;
+    --dk-huly-divider: rgba(235, 240, 250, 0.07);
+    --dk-huly-row-bg: #1D1F23;
+    --dk-huly-row-hover: #24272D;
+    --dk-huly-subheader-bg: #1A1C20;
+    --dk-huly-header-bg: #1E2024;
+    --dk-huly-kanban-card: rgba(222, 222, 240, 0.05);
+    --dk-huly-nav-hover: rgba(255, 255, 255, 0.04);
+    --dk-huly-nav-selected: rgba(255, 255, 255, 0.08);
+
+    --dk-huly-priority-urgent: #F6684B;
+    --dk-huly-priority-urgent-soft: rgba(246, 104, 75, 0.16);
+    --dk-huly-priority-urgent-border: rgba(246, 104, 75, 0.32);
+
+    --dk-huly-priority-high: #FF9F43;
+    --dk-huly-priority-high-soft: rgba(255, 159, 67, 0.15);
+    --dk-huly-priority-high-border: rgba(255, 159, 67, 0.32);
+
+    --dk-huly-priority-medium: #6493FF;
+    --dk-huly-priority-medium-soft: rgba(100, 147, 255, 0.15);
+    --dk-huly-priority-medium-border: rgba(100, 147, 255, 0.32);
+
+    --dk-huly-priority-low: #8E99AF;
+    --dk-huly-priority-low-soft: rgba(142, 153, 175, 0.14);
+    --dk-huly-priority-low-border: rgba(142, 153, 175, 0.28);
+
+    --dk-huly-priority-none: #5A667E;
   }
 
-  .dark {
-    --background: 200 18% 7%;
-    --foreground: 180 14% 96%;
+  .dark,
+  :root[data-theme="dark"] {
+    --background: 220 7% 9%;
+    --foreground: 216 20% 92%;
 
-    --card: 200 16% 10%;
-    --card-foreground: 180 14% 96%;
+    --card: 220 9% 12%;
+    --card-foreground: 216 20% 92%;
 
-    --popover: 200 16% 10%;
-    --popover-foreground: 180 14% 96%;
+    --popover: 213 13% 14%;
+    --popover-foreground: 216 20% 92%;
 
-    --primary: 174 58% 42%;
+    --primary: 220 78% 55%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 200 12% 15%;
-    --secondary-foreground: 180 14% 96%;
+    --secondary: 220 10% 15%;
+    --secondary-foreground: 216 18% 90%;
 
-    --muted: 200 12% 14%;
-    --muted-foreground: 190 8% 68%;
+    --muted: 220 10% 14.5%;
+    --muted-foreground: 220 16% 65%;
 
-    --accent: 174 24% 16%;
-    --accent-foreground: 166 45% 78%;
+    --accent: 221 42% 20%;
+    --accent-foreground: 218 88% 76%;
 
-    --destructive: 0 62% 48%;
+    --destructive: 4 74% 60%;
     --destructive-foreground: 0 0% 100%;
 
-    --success: 152 48% 42%;
-    --success-foreground: 0 0% 100%;
+    --success: 152 68% 48%;
+    --success-foreground: 220 15% 10%;
 
-    --warning: 32 86% 50%;
-    --warning-foreground: 0 0% 100%;
+    --warning: 38 96% 58%;
+    --warning-foreground: 220 15% 10%;
 
-    --border: 200 10% 18%;
-    --input: 200 10% 18%;
-    --ring: 174 58% 42%;
+    --border: 220 10% 16%;
+    --input: 220 10% 18%;
+    --ring: 217 82% 62%;
 
-    --sidebar-background: 200 24% 6%;
-    --sidebar-foreground: 180 12% 88%;
-    --sidebar-primary: 174 58% 40%;
+    --huly-caption: var(--dk-huly-caption);
+    --huly-content: var(--dk-huly-content);
+    --huly-secondary: var(--dk-huly-secondary);
+    --huly-tertiary: var(--dk-huly-tertiary);
+    --huly-divider: var(--dk-huly-divider);
+    --huly-row-bg: var(--dk-huly-row-bg);
+    --huly-row-hover: var(--dk-huly-row-hover);
+    --huly-subheader-bg: var(--dk-huly-subheader-bg);
+    --huly-header-bg: var(--dk-huly-header-bg);
+    --huly-kanban-card: var(--dk-huly-kanban-card);
+    --huly-nav-hover: var(--dk-huly-nav-hover);
+    --huly-nav-selected: var(--dk-huly-nav-selected);
+
+    --huly-priority-urgent: var(--dk-huly-priority-urgent);
+    --huly-priority-urgent-soft: var(--dk-huly-priority-urgent-soft);
+    --huly-priority-urgent-border: var(--dk-huly-priority-urgent-border);
+    --huly-priority-high: var(--dk-huly-priority-high);
+    --huly-priority-high-soft: var(--dk-huly-priority-high-soft);
+    --huly-priority-high-border: var(--dk-huly-priority-high-border);
+    --huly-priority-medium: var(--dk-huly-priority-medium);
+    --huly-priority-medium-soft: var(--dk-huly-priority-medium-soft);
+    --huly-priority-medium-border: var(--dk-huly-priority-medium-border);
+    --huly-priority-low: var(--dk-huly-priority-low);
+    --huly-priority-low-soft: var(--dk-huly-priority-low-soft);
+    --huly-priority-low-border: var(--dk-huly-priority-low-border);
+    --huly-priority-none: var(--dk-huly-priority-none);
+
+    --rail-background: 210 7% 6%;
+    --rail-foreground: 216 18% 90%;
+    --rail-icon: 220 8% 55%;
+    --rail-border: 220 9% 13%;
+    --rail-active: 220 11% 14%;
+
+    --sidebar-background: 210 7% 6%;
+    --sidebar-foreground: 216 16% 84%;
+    --sidebar-primary: 220 78% 55%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 174 32% 16%;
-    --sidebar-accent-foreground: 166 50% 88%;
-    --sidebar-border: 200 12% 12%;
-    --sidebar-ring: 174 58% 40%;
+    --sidebar-accent: 220 14% 15%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 220 9% 13%;
+    --sidebar-ring: 217 82% 62%;
 
-    --chart-indigo: 174 58% 48%;
-    --chart-green: 152 48% 48%;
-    --chart-amber: 32 86% 54%;
-    --chart-red: 0 62% 55%;
+    --inbox-notify: 12 88% 65%;
+
+    --chart-indigo: 220 78% 60%;
+    --chart-green: 152 68% 52%;
+    --chart-amber: 38 96% 58%;
+    --chart-red: 4 74% 60%;
   }
 }
 
@@ -128,86 +330,117 @@
   html {
     color-scheme: light dark;
     font-family: var(--font-sans);
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    font-synthesis: none;
+  }
+
+  html.font-compact {
+    font-size: 14px;
+  }
+
+  html.font-normal {
+    font-size: 16px;
+  }
+
+  html.font-large {
+    font-size: 17px;
   }
 
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    overflow-x: clip;
     font-size: var(--text-body-size);
     line-height: var(--text-body-leading);
     letter-spacing: var(--text-body-tracking);
     font-weight: 400;
-    font-feature-settings: "ss01", "cv11";
-    text-rendering: optimizeLegibility;
+    color: var(--huly-content);
+    caret-color: hsl(var(--primary));
   }
 
-  /* Standardized heading scale — Plus Jakarta Sans */
+  ::selection {
+    background-color: hsl(var(--primary) / 0.24);
+    color: var(--huly-caption);
+  }
+
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-display);
-    font-weight: 700;
-    color: hsl(var(--foreground));
+    font-weight: 600;
+    color: var(--huly-caption);
     text-wrap: balance;
+    overflow-wrap: break-word;
+    min-width: 0;
   }
 
   h1 {
-    font-size: 1.875rem; /* 30px / text-3xl */
-    line-height: 1.2;
-    letter-spacing: -0.025em;
+    font-size: 1.25rem;
+    line-height: 1.3;
+    letter-spacing: -0.014em;
+    font-weight: 600;
   }
 
   h2 {
-    font-size: 1.5rem; /* 24px / text-2xl */
+    font-size: 1.125rem;
     line-height: 1.3;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.01em;
+    font-weight: 600;
   }
 
   h3 {
-    font-size: 1.25rem; /* 20px / text-xl */
-    line-height: 1.4;
-    letter-spacing: -0.015em;
+    font-size: 1rem;
+    line-height: 1.35;
+    letter-spacing: -0.005em;
+    font-weight: 500;
   }
 
   h4 {
-    font-size: 1.125rem; /* 18px / text-lg */
-    line-height: 1.45;
-    letter-spacing: -0.01em;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    letter-spacing: 0em;
     font-weight: 500;
   }
 
   h5, h6 {
-    font-size: 1rem;
-    line-height: 1.5;
-    letter-spacing: -0.01em;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    letter-spacing: 0em;
     font-weight: 500;
   }
 
   p {
     line-height: var(--text-body-leading);
+    text-wrap: pretty;
   }
 
   small {
-    font-size: 0.875rem;
-    line-height: 1.5;
+    font-size: 0.75rem;
+    line-height: 1.4;
   }
 
-  /* Smooth color transitions across light/dark theme switch */
-  body, .bg-card, .bg-background, .bg-muted, .bg-popover, .bg-sidebar-background, [class*="border-"] {
-    transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease;
-  }
   button, a {
-    transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, opacity 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease;
   }
-  /* Nicer focus rings */
+
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  /* Focus rings appear immediately (zero fade transition) */
   :focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px hsl(var(--ring) / 0.5);
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
     border-radius: 6px;
   }
-  /* Subtle scrollbars */
-  ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-thumb { background: hsl(var(--muted-foreground) / 0.25); border-radius: 8px; }
-  ::-webkit-scrollbar-thumb:hover { background: hsl(var(--muted-foreground) / 0.4); }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-thumb { background: hsl(var(--muted-foreground) / 0.24); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: hsl(var(--muted-foreground) / 0.42); }
   ::-webkit-scrollbar-track { background: transparent; }
 }
 
@@ -215,90 +448,476 @@
   .font-mono-num {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
+    letter-spacing: 0em;
     font-weight: 500;
+  }
+  .huly-mono-key {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0em;
+    color: var(--huly-secondary);
+    font-variant-numeric: tabular-nums;
   }
   .text-stat {
     font-family: var(--font-display);
     font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    line-height: 1;
+    font-weight: 600;
+    letter-spacing: -0.018em;
+    line-height: 1.05;
   }
   .text-stat-label {
     font-family: var(--font-sans);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 500;
-    letter-spacing: 0.08em;
-    line-height: 1.4;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
+    line-height: 1.35;
+    color: var(--huly-secondary);
   }
-  /* Page title — use on PageHeader / brand moments */
   .text-page-title {
     font-family: var(--font-display);
-    font-size: 1.5rem;
+    font-size: 1.125rem;
     line-height: 1.3;
-    letter-spacing: -0.02em;
-    font-weight: 700;
+    letter-spacing: -0.012em;
+    font-weight: 600;
+    color: var(--huly-caption);
   }
   @media (min-width: 768px) {
     .text-page-title {
-      font-size: 1.875rem;
-      line-height: 1.2;
-      letter-spacing: -0.025em;
+      font-size: 1.25rem;
+      line-height: 1.3;
+      letter-spacing: -0.014em;
     }
   }
   .text-page-desc {
     font-family: var(--font-sans);
-    font-size: 0.875rem;
-    line-height: 1.5;
-    letter-spacing: 0;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    letter-spacing: 0em;
     font-weight: 400;
-    color: hsl(var(--muted-foreground));
-  }
-  .animate-fade-in {
-    animation: fadeIn 200ms ease-out;
-  }
-  .page-enter {
-    animation: pageEnter 360ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .glass-card {
-    @apply bg-card border border-border/80 shadow-sm rounded-2xl;
-  }
-  .modal-scrim {
-    @apply fixed inset-0 z-50 bg-foreground/45 backdrop-blur-[3px] animate-fade-in;
+    color: var(--huly-secondary);
   }
 
-  /* ── Premium surfaces ──────────────────────────────────────────── */
+  .huly-panel {
+    background-color: var(--huly-row-bg);
+    border: 1px solid var(--huly-divider);
+    border-radius: 0.5rem;
+  }
+  .huly-space-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 3.125rem;
+    padding: 0 1rem;
+    background-color: var(--huly-header-bg);
+    border-bottom: 1px solid var(--huly-divider);
+  }
+  .huly-nav-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 3.125rem;
+    padding: 0 0.875rem;
+    border-bottom: 1px solid var(--huly-divider);
+    flex-shrink: 0;
+  }
+  .huly-nav-section-label {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--huly-secondary);
+    padding: 0.625rem 0.625rem 0.25rem;
+    user-select: none;
+  }
+  .huly-list-row {
+    background-color: var(--huly-row-bg);
+    border-bottom: 1px solid var(--huly-divider);
+    transition: background-color 110ms ease;
+  }
+  .huly-list-row:hover {
+    background-color: var(--huly-row-hover);
+  }
+  .huly-list-subheader {
+    background-color: var(--huly-subheader-bg);
+    border-bottom: 1px solid var(--huly-divider);
+  }
+  .huly-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding: 0 0.3125rem;
+    border-radius: 0.25rem;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    color: var(--huly-caption);
+    background-color: hsl(var(--muted));
+    border: 1px solid hsl(var(--border));
+  }
+
+  .huly-tier-p0 {
+    background-color: var(--huly-priority-urgent-soft);
+    color: var(--huly-priority-urgent);
+    border-color: var(--huly-priority-urgent-border);
+  }
+  .huly-tier-p1 {
+    background-color: var(--huly-priority-high-soft);
+    color: var(--huly-priority-high);
+    border-color: var(--huly-priority-high-border);
+  }
+  .huly-tier-p2 {
+    background-color: var(--huly-priority-medium-soft);
+    color: var(--huly-priority-medium);
+    border-color: var(--huly-priority-medium-border);
+  }
+  .huly-tier-p3 {
+    background-color: var(--huly-priority-low-soft);
+    color: var(--huly-priority-low);
+    border-color: var(--huly-priority-low-border);
+  }
+
+  /* Huly Centered Obsidian Login Shell (Image #2) — pure CSS atmospheric light sweep, zero blur orbs */
+  .huly-login-shell {
+    background-color: hsl(var(--auth-canvas));
+    background-image:
+      radial-gradient(620px 480px at 64% 30%, hsl(var(--auth-aura-cobalt) / 0.34), transparent 68%),
+      radial-gradient(500px 420px at 36% 66%, hsl(var(--auth-aura-violet) / 0.24), transparent 72%);
+    color: hsl(var(--auth-ink));
+  }
+  .huly-login-card {
+    position: relative;
+    overflow: hidden;
+    background-color: hsl(var(--auth-surface));
+    background-image:
+      radial-gradient(280px 220px at 96% 4%, hsl(var(--auth-aura-white) / 0.42), hsl(var(--auth-aura-cobalt) / 0.32) 42%, transparent 74%),
+      radial-gradient(240px 200px at 6% 88%, hsl(var(--auth-aura-violet) / 0.16), transparent 70%);
+    border: 1px solid hsl(var(--auth-panel-border) / 0.72);
+    color: hsl(var(--auth-ink));
+  }
+  .huly-login-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: radial-gradient(hsl(var(--auth-aura-white) / 0.16) 1px, transparent 1px);
+    background-size: 6px 6px;
+    mask-image: radial-gradient(260px 210px at 94% 6%, black 0%, transparent 72%);
+    -webkit-mask-image: radial-gradient(260px 210px at 94% 6%, black 0%, transparent 72%);
+  }
+  .huly-login-input {
+    background-color: hsl(var(--auth-input-bg));
+    border-color: hsl(var(--auth-input-border));
+    color: hsl(var(--auth-ink));
+    transition: border-color 160ms ease, background-color 160ms ease;
+  }
+  .huly-login-input::placeholder {
+    color: hsl(var(--auth-ink-subtle));
+  }
+  .huly-login-input:focus {
+    border-color: hsl(var(--auth-accent));
+    background-color: hsl(var(--auth-surface));
+  }
+  .huly-login-pill-btn {
+    --gx: 16%;
+    --gy: 50%;
+    --g-active: 0.82;
+    --g-tilt: -0.68;
+    position: relative;
+    isolation: isolate;
+    overflow: visible;
+    background: transparent;
+    border: 0;
+    color: hsl(var(--auth-pill-ink));
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
+  }
+  .huly-login-pill-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+  .huly-login-pill-btn:active:not(:disabled) {
+    transform: translateY(0px) scale(0.988);
+  }
+  .huly-login-pill-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  /* Outer warm liquid-glass bloom spilling softly past the pill edge at cursor position */
+  .huly-login-pill-btn .huly-glass-bloom {
+    position: absolute;
+    inset: -32px;
+    border-radius: 9999px;
+    pointer-events: none;
+    z-index: 0;
+    opacity: calc(0.5 + var(--g-active, 0.82) * 0.44);
+    background-image: radial-gradient(
+      84px 40px at var(--gx, 16%) var(--gy, 50%),
+      hsl(var(--auth-pill-amber) / 0.66) 0%,
+      hsl(var(--auth-pill-flare) / 0.34) 32%,
+      hsl(var(--auth-pill-flare) / 0.08) 54%,
+      transparent 72%
+    );
+    transition: opacity 220ms ease;
+  }
+
+  /* Clipped translucent frosted-glass capsule body */
+  .huly-login-pill-btn .huly-glass-surface {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 1;
+    background-image: linear-gradient(
+      180deg,
+      hsl(var(--auth-glass-top) / 0.94) 0%,
+      hsl(var(--auth-glass-mid) / 0.84) 52%,
+      hsl(var(--auth-glass-bottom) / 0.91) 100%
+    );
+    box-shadow:
+      inset 0 1px 1px hsl(var(--auth-aura-white) / 0.92),
+      inset 0 -1px 2px hsl(var(--auth-pill-ink) / 0.16),
+      0 6px 18px hsl(var(--auth-canvas) / 0.48);
+  }
+
+  /* Incandescent cursor-following amber/white refraction orb inside the glass pill */
+  .huly-login-pill-btn .huly-glass-orb {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: calc(0.75 + var(--g-active, 0.82) * 0.25);
+    background-image:
+      radial-gradient(
+        132px 62px at var(--gx, 16%) var(--gy, 50%),
+        hsl(var(--auth-aura-white)) 0%,
+        hsl(var(--auth-pill-amber) / 0.94) 30%,
+        hsl(var(--auth-pill-flare) / 0.54) 58%,
+        transparent 80%
+      ),
+      radial-gradient(
+        54px 36px at var(--gx, 16%) var(--gy, 50%),
+        hsl(var(--auth-aura-white)) 0%,
+        hsl(var(--auth-aura-white) / 0.65) 45%,
+        transparent 82%
+      );
+  }
+
+  /* Moving diagonal optical glass specular streak reacting to cursor horizontal tilt */
+  .huly-login-pill-btn .huly-glass-sheen {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: linear-gradient(
+      112deg,
+      transparent 16%,
+      hsl(var(--auth-aura-white) / 0.44) 44%,
+      hsl(var(--auth-aura-white) / 0.12) 54%,
+      transparent 72%
+    );
+    transform: translate3d(calc(var(--g-tilt, -0.68) * 28%), 0, 0);
+  }
+
+  /* Specular beveled glass border ring brightest right next to the cursor */
+  .huly-login-pill-btn .huly-glass-rim {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.5px;
+    pointer-events: none;
+    background-image:
+      radial-gradient(
+        118px 54px at var(--gx, 16%) var(--gy, 50%),
+        hsl(var(--auth-aura-white)) 0%,
+        hsl(var(--auth-pill-amber) / 0.92) 40%,
+        hsl(var(--auth-aura-white) / 0.34) 76%
+      );
+    mask:
+      linear-gradient(hsl(var(--auth-aura-white)) 0 0) content-box,
+      linear-gradient(hsl(var(--auth-aura-white)) 0 0);
+    -webkit-mask:
+      linear-gradient(hsl(var(--auth-aura-white)) 0 0) content-box,
+      linear-gradient(hsl(var(--auth-aura-white)) 0 0);
+    mask-composite: exclude;
+    -webkit-mask-composite: xor;
+  }
+
+  /* Dark smoked-glass OAuth & secondary action buttons with subtle cursor-tracking rim */
+  .huly-login-oauth-btn {
+    --gx: 50%;
+    --gy: 50%;
+    --g-active: 0;
+    --g-tilt: 0;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: transparent;
+    border: 0;
+    color: hsl(var(--auth-ink));
+    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
+  }
+  .huly-login-oauth-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+  .huly-login-oauth-btn:active:not(:disabled) {
+    transform: translateY(0px) scale(0.99);
+  }
+  .huly-login-oauth-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  .huly-login-oauth-btn .huly-glass-surface {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 1;
+    background-image: linear-gradient(
+      180deg,
+      hsl(var(--auth-panel-border) / 0.38) 0%,
+      hsl(var(--auth-input-bg) / 0.86) 100%
+    );
+    border: 1px solid hsl(var(--auth-input-border));
+    box-shadow: inset 0 1px 0 hsl(var(--auth-aura-white) / 0.12);
+    transition: border-color 180ms ease;
+  }
+  .huly-login-oauth-btn:hover:not(:disabled) .huly-glass-surface {
+    border-color: hsl(var(--auth-accent) / 0.42);
+  }
+  .huly-login-oauth-btn .huly-glass-orb {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: var(--g-active, 0);
+    background-image: radial-gradient(
+      120px 54px at var(--gx, 50%) var(--gy, 50%),
+      hsl(var(--auth-aura-white) / 0.14) 0%,
+      hsl(var(--auth-accent) / 0.16) 44%,
+      transparent 78%
+    );
+    transition: opacity 200ms ease;
+  }
+  .huly-login-oauth-btn .huly-glass-sheen {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: calc(var(--g-active, 0) * 0.85);
+    background-image: linear-gradient(
+      115deg,
+      transparent 20%,
+      hsl(var(--auth-aura-white) / 0.1) 48%,
+      transparent 72%
+    );
+    transform: translate3d(calc(var(--g-tilt, 0) * 20%), 0, 0);
+    transition: opacity 200ms ease;
+  }
+  .huly-login-oauth-btn .huly-glass-rim {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    opacity: var(--g-active, 0);
+    background-image: radial-gradient(
+      110px 50px at var(--gx, 50%) var(--gy, 50%),
+      hsl(var(--auth-aura-white) / 0.55) 0%,
+      hsl(var(--auth-accent) / 0.48) 46%,
+      transparent 78%
+    );
+    mask:
+      linear-gradient(hsl(var(--auth-aura-white)) 0 0) content-box,
+      linear-gradient(hsl(var(--auth-aura-white)) 0 0);
+    -webkit-mask:
+      linear-gradient(hsl(var(--auth-aura-white)) 0 0) content-box,
+      linear-gradient(hsl(var(--auth-aura-white)) 0 0);
+    mask-composite: exclude;
+    -webkit-mask-composite: xor;
+    transition: opacity 200ms ease;
+  }
+  .huly-step-enter {
+    animation: hulyStepIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes hulyStepIn {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* Huly Image #1 Daily To-Do Progress Pill & Pastel Kanban Tag Chips */
+  .huly-todo-meter-fill {
+    background-image:
+      radial-gradient(hsl(var(--huly-todo-amber) / 0.55) 1px, transparent 1px),
+      linear-gradient(180deg, hsl(var(--huly-todo-amber) / 0.34), hsl(var(--huly-todo-amber) / 0.08));
+    background-size: 4px 4px, 100% 100%;
+    transform-origin: bottom;
+    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .huly-pill-p0 {
+    background-color: hsl(var(--huly-tag-coral-bg));
+    color: hsl(var(--huly-tag-ink));
+  }
+  .huly-pill-p1 {
+    background-color: hsl(var(--huly-tag-amber-bg));
+    color: hsl(var(--huly-tag-ink));
+  }
+  .huly-pill-p2 {
+    background-color: hsl(var(--huly-tag-blue-bg));
+    color: hsl(var(--huly-tag-ink));
+  }
+  .huly-pill-p3 {
+    background-color: hsl(var(--huly-tag-violet-bg));
+    color: hsl(var(--huly-tag-ink));
+  }
+  .huly-kanban-card-dragging {
+    transform: rotate(-1.5deg) scale(1.02);
+    border-color: hsl(var(--primary) / 0.65);
+  }
+
+  .animate-fade-in {
+    animation: fadeIn 160ms ease-out;
+  }
+  .page-enter {
+    animation: pageEnter 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  }
+  .glass-card {
+    @apply bg-card border border-border rounded-lg;
+  }
+  .modal-scrim {
+    @apply fixed inset-0 z-50 bg-black/55 animate-fade-in;
+  }
+
   .card-premium {
-    @apply bg-card rounded-2xl border border-border/80;
-    box-shadow: 0 1px 2px hsl(var(--foreground) / 0.04);
-    transition: box-shadow 200ms ease;
+    @apply bg-card rounded-lg border border-border;
+    transition: border-color 150ms ease, background-color 150ms ease;
   }
   .card-premium:hover {
-    box-shadow: 0 8px 24px -16px hsl(var(--foreground) / 0.28);
+    border-color: hsl(var(--border));
   }
   .section-label {
-    @apply text-[11px] font-medium uppercase tracking-widest text-muted-foreground;
-    letter-spacing: 0.14em;
-    line-height: 1.4;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--huly-secondary);
+    line-height: 1.35;
   }
   .icon-chip {
-    @apply w-9 h-9 rounded-xl flex items-center justify-center shrink-0;
-    background: linear-gradient(135deg, hsl(var(--primary) / 0.16), hsl(var(--primary) / 0.06));
+    @apply w-8 h-8 rounded-md flex items-center justify-center shrink-0;
+    background: hsl(var(--primary) / 0.12);
     color: hsl(var(--primary));
   }
 
-  /* ── Motion system ─────────────────────────────────────────────── */
   .animate-rise {
-    animation: riseIn 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: riseIn 260ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
   }
   .animate-pop {
-    animation: popIn 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    animation: popIn 240ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
   }
   .animate-blur-in {
-    animation: blurIn 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: blurIn 300ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
   }
   .animate-float {
     animation: floatY 5s ease-in-out infinite;
@@ -311,66 +930,59 @@
     animation: gradientPan 8s ease infinite;
   }
   .animate-shimmer {
-    background: linear-gradient(90deg, transparent, hsl(var(--primary) / 0.35), transparent);
+    background: linear-gradient(90deg, transparent, hsl(var(--primary) / 0.25), transparent);
     background-size: 200% 100%;
     animation: shimmer 1.4s linear infinite;
   }
   .bar-grow {
     transform-origin: left;
-    animation: barGrow 800ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: barGrow 500ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
   }
 
-  /* Staggered entrance for direct children (cards, list rows) */
   .stagger-children > * {
-    animation: riseIn 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: riseIn 240ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
   }
-  .stagger-children > *:nth-child(1) { animation-delay: 40ms; }
-  .stagger-children > *:nth-child(2) { animation-delay: 90ms; }
-  .stagger-children > *:nth-child(3) { animation-delay: 140ms; }
-  .stagger-children > *:nth-child(4) { animation-delay: 190ms; }
-  .stagger-children > *:nth-child(5) { animation-delay: 240ms; }
-  .stagger-children > *:nth-child(6) { animation-delay: 290ms; }
-  .stagger-children > *:nth-child(7) { animation-delay: 340ms; }
-  .stagger-children > *:nth-child(8) { animation-delay: 390ms; }
-  .stagger-children > *:nth-child(9) { animation-delay: 440ms; }
-  .stagger-children > *:nth-child(10) { animation-delay: 490ms; }
-  .stagger-children > *:nth-child(n + 11) { animation-delay: 540ms; }
+  .stagger-children > *:nth-child(1) { animation-delay: 20ms; }
+  .stagger-children > *:nth-child(2) { animation-delay: 40ms; }
+  .stagger-children > *:nth-child(3) { animation-delay: 60ms; }
+  .stagger-children > *:nth-child(4) { animation-delay: 80ms; }
+  .stagger-children > *:nth-child(5) { animation-delay: 100ms; }
+  .stagger-children > *:nth-child(6) { animation-delay: 120ms; }
+  .stagger-children > *:nth-child(n + 7) { animation-delay: 140ms; }
 
-  /* Micro-interactions */
   .hover-lift {
-    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+    transition: transform 160ms cubic-bezier(0.25, 0.46, 0.45, 0.94), border-color 160ms ease;
   }
   .hover-lift:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 12px 28px -10px hsl(var(--foreground) / 0.18);
+    transform: translateY(-1px);
   }
   .press-scale:active {
-    transform: scale(0.97);
+    transform: scale(0.985);
   }
 
   @keyframes fadeIn {
-    from { opacity: 0; transform: translateY(4px); }
+    from { opacity: 0; transform: translateY(2px); }
     to { opacity: 1; transform: translateY(0); }
   }
   @keyframes pageEnter {
-    from { opacity: 0; transform: translateY(12px) scale(0.995); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
   }
   @keyframes riseIn {
-    from { opacity: 0; transform: translateY(14px); }
+    from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
   }
   @keyframes popIn {
-    from { opacity: 0; transform: scale(0.92); }
+    from { opacity: 0; transform: scale(0.96); }
     to { opacity: 1; transform: scale(1); }
   }
   @keyframes blurIn {
-    from { opacity: 0; filter: blur(8px); transform: translateY(8px); }
+    from { opacity: 0; filter: blur(4px); transform: translateY(4px); }
     to { opacity: 1; filter: blur(0); transform: translateY(0); }
   }
   @keyframes floatY {
     0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-12px); }
+    50% { transform: translateY(-10px); }
   }
   @keyframes gradientPan {
     0%, 100% { background-position: 0% 50%; }
@@ -385,14 +997,16 @@
     to { transform: scaleX(1); }
   }
 
-  /* Accessibility: kill decorative motion for users who opt out */
   @media (prefers-reduced-motion: reduce) {
     .page-enter, .animate-rise, .animate-pop, .animate-blur-in,
     .animate-float, .animate-float-slow, .animate-gradient,
     .animate-shimmer, .bar-grow, .stagger-children > * {
       animation: none !important;
     }
-    .hover-lift, .hover-lift:hover, .press-scale:active {
+    .hover-lift, .hover-lift:hover, .press-scale:active,
+    .huly-login-pill-btn, .huly-login-pill-btn:hover:not(:disabled), .huly-login-pill-btn:active:not(:disabled),
+    .huly-login-oauth-btn, .huly-login-oauth-btn:hover:not(:disabled), .huly-login-oauth-btn:active:not(:disabled),
+    .huly-glass-sheen {
       transform: none;
       transition: none;
     }

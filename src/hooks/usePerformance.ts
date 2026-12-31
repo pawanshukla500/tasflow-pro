@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { uniqueRealtimeChannelName } from "@/lib/realtimeChannel";
 
 export interface PerformanceReason {
   type: string;
@@ -94,7 +95,7 @@ export function usePerformance(userIds?: string[]) {
 
   useEffect(() => {
     const channel = supabase
-      .channel("performance-live")
+      .channel(uniqueRealtimeChannelName("performance-live"))
       .on("postgres_changes", { event: "*", schema: "public", table: "user_performance_metrics" }, () => {
         fetchMetrics();
       })

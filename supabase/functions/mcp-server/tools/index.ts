@@ -4,13 +4,15 @@ import { workflowTools } from "./workflows.ts";
 import { orgTools } from "./org.ts";
 import { projectTools } from "./projects.ts";
 import { codingWorkTools } from "./coding-work.ts";
+import { inboxTools } from "./inbox.ts";
 
 export const allTools: McpTool[] = [
   ...codingWorkTools,
+  ...projectTools,
   ...taskTools,
+  ...inboxTools,
   ...workflowTools,
   ...orgTools,
-  ...projectTools,
 ];
 
 export const toolsByName: Record<string, McpTool> = Object.fromEntries(

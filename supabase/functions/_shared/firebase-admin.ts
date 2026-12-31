@@ -3,6 +3,7 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<{
   uid: string;
   email?: string;
   name?: string;
+  photoUrl?: string;
   emailVerified: boolean;
 }> {
   const apiKey = Deno.env.get("FIREBASE_WEB_API_KEY") || Deno.env.get("VITE_FIREBASE_API_KEY");
@@ -29,6 +30,7 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<{
     uid: user.localId,
     email: user.email,
     name: user.displayName,
+    photoUrl: typeof user.photoUrl === "string" ? user.photoUrl : undefined,
     emailVerified: user.emailVerified === true,
   };
 }

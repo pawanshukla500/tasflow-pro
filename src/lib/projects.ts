@@ -1,34 +1,40 @@
-/** AppFlowy-style space: icon + color + default database view. */
-export const PROJECT_VIEWS = ["board", "list", "calendar", "workflows"] as const;
+import type {
+  ProjectHealthStatus,
+  ProjectLifecycleStatus,
+  ProjectPriorityTier,
+} from "@/lib/hulyTracker";
+
+/** Huly-style project space: P0–P3 priority tier, identifier, health, and unified views. */
+export const PROJECT_VIEWS = ["overview", "issues", "board", "list", "calendar", "workflows"] as const;
 export type ProjectView = (typeof PROJECT_VIEWS)[number];
 
 export const PROJECT_STATUSES = ["active", "archived"] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
 export const PROJECT_COLOR_PRESETS = [
+  "#3364E2",
+  "#05A05C",
+  "#F6684B",
+  "#FF9838",
+  "#7C3AED",
   "#0D9488",
-  "#6366f1",
-  "#f59e0b",
-  "#10b981",
-  "#ec4899",
-  "#8b5cf6",
-  "#ef4444",
-  "#14b8a6",
-  "#f97316",
-  "#3b82f6",
+  "#EC4899",
+  "#6493FF",
+  "#CB4B42",
+  "#5A667E",
 ] as const;
 
 export const PROJECT_ICON_PRESETS = [
-  "📁",
-  "🚀",
-  "🎯",
-  "🏗️",
-  "💡",
-  "📊",
-  "🛠️",
-  "🌟",
-  "📦",
-  "🧭",
+  "rocket",
+  "folder",
+  "target",
+  "layers",
+  "zap",
+  "chart",
+  "wrench",
+  "globe",
+  "package",
+  "compass",
 ] as const;
 
 export type ProjectFlowMode = "parallel" | "sequential";
@@ -46,6 +52,10 @@ export interface ProjectRow {
   status: ProjectStatus;
   default_view: ProjectView;
   flow_mode: ProjectFlowMode;
+  priority_tier?: ProjectPriorityTier;
+  identifier?: string;
+  health_status?: ProjectHealthStatus;
+  lifecycle_status?: ProjectLifecycleStatus;
   start_date: string | null;
   due_date: string | null;
   budget_amount: number | null;
@@ -67,6 +77,9 @@ export interface ProjectStatusBreakdown {
 export interface ProjectWithStats extends ProjectRow {
   openTaskCount: number;
   doneTaskCount: number;
+  workingTaskCount?: number;
+  p0OpenCount?: number;
+  p1OpenCount?: number;
   workflowCount: number;
   statusCounts: ProjectStatusBreakdown;
   departmentName?: string;
@@ -86,10 +99,7 @@ export function isProjectDetailPath(pathname: string): boolean {
   return /^\/projects\/[^/]+\/?$/.test(pathname);
 }
 
-/** Remap retired Inbox deep-links onto Projects. */
+/** Keep `/inbox` deep-links intact now that Inbox is a first-class workspace module alongside Projects. */
 export function remapRetiredInboxPath(path: string): string {
-  if (path === "/inbox" || path.startsWith("/inbox/") || path.startsWith("/inbox?")) {
-    return "/projects";
-  }
   return path;
 }

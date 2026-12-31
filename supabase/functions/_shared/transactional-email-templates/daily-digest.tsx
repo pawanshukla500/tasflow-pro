@@ -4,7 +4,7 @@ import { Button, Heading, Text, Section, Link } from 'npm:@react-email/component
 import type { TemplateEntry } from './registry.ts'
 import {
   EmailShell, h1, text, mutedText, button, APP_URL, colors,
-  StatRow, InsightCard,
+  StatRow, DateWiseBarChart, PriorityDistributionChart, type DateWiseBarPoint,
 } from './_layout.tsx'
 
 interface TaskItem {
@@ -36,6 +36,7 @@ interface Props {
   highCount?: number
   mediumCount?: number
   lowCount?: number
+  dueByDate?: DateWiseBarPoint[]
   workflowItems?: WorkflowItem[]
   overdueWorkflows?: WorkflowItem[]
 }
@@ -82,6 +83,7 @@ const DailyDigestEmail = ({
   highCount = 0,
   mediumCount = 0,
   lowCount = 0,
+  dueByDate = [],
   workflowItems = [],
   overdueWorkflows = [],
 }: Props) => {
@@ -94,8 +96,8 @@ const DailyDigestEmail = ({
     >
       <Heading style={h1}>Good morning{recipientName ? `, ${recipientName}` : ''}</Heading>
       <Text style={text}>
-        Here is your personal pending-work summary. You only receive this when you have
-        due or pending work — new task creates no longer send a separate email.
+        Here is your personal pending-work summary. New task assignments also send instant
+        notifications; this morning briefing keeps your full due and pending queue in one place.
       </Text>
 
       <StatRow
@@ -107,11 +109,23 @@ const DailyDigestEmail = ({
         ]}
       />
 
-      {(criticalCount + highCount) > 0 && (
-        <InsightCard
-          title="Priority focus"
-          tone="warning"
-          body={`${criticalCount} critical · ${highCount} high · ${mediumCount} medium · ${lowCount} low`}
+      {dueByDate.length > 0 && (
+        <DateWiseBarChart
+          title="Upcoming schedule by date (next 7 days)"
+          subtitle="Tasks due each day so you can plan your week"
+          days={dueByDate}
+          primaryLabel="Due tasks"
+          primaryColor={colors.primary}
+        />
+      )}
+
+      {(criticalCount + highCount + mediumCount + lowCount) > 0 && (
+        <PriorityDistributionChart
+          title="Your open tasks by priority (P0 to P3)"
+          p0={criticalCount}
+          p1={highCount}
+          p2={mediumCount}
+          p3={lowCount}
         />
       )}
 

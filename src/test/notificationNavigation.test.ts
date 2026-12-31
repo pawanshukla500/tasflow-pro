@@ -22,8 +22,8 @@ describe("notificationActionToPath", () => {
     expect(notificationActionToPath("my-tasks")).toBe("/my-tasks");
   });
 
-  it("remaps retired Inbox links to Projects", () => {
-    expect(notificationActionToPath("/inbox")).toBe("/projects");
-    expect(notificationActionToPath("https://task.youthnic.shop/inbox")).toBe("/projects");
+  it("preserves Inbox deep links", () => {
+    expect(notificationActionToPath("/inbox")).toBe("/inbox");
+    expect(notificationActionToPath("https://task.youthnic.shop/inbox")).toBe("/inbox");
   });
 });

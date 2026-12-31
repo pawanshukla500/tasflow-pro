@@ -337,32 +337,22 @@ const MyTasks = () => {
           >
             {task.title}
           </button>
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5 text-[11px] text-muted-foreground">
             {firstAssignee ? (
               <span className="truncate max-w-[140px]">{firstAssignee.name}{task.assignees.length > 1 ? ` +${task.assignees.length - 1}` : ""}</span>
             ) : (
               <span>Unassigned</span>
             )}
             {task.project_name && (
-              <>
-                <span className="opacity-30">·</span>
-                <span className="truncate max-w-[140px]">{task.project_icon ? `${task.project_icon} ` : ""}{task.project_name}</span>
-              </>
+              <span className="truncate max-w-[140px]">{task.project_name}</span>
             )}
             {hours && (
-              <>
-                <span className="opacity-30">·</span>
-                <span className="font-mono-num tabular-nums">{hours}</span>
-              </>
+              <span className="font-mono-num tabular-nums">{hours}</span>
             )}
             {task.department_name && (
-              <>
-                <span className="opacity-30">·</span>
-                <span className="truncate max-w-[120px]">{task.department_name}</span>
-              </>
+              <span className="truncate max-w-[120px]">{task.department_name}</span>
             )}
             <span className="sm:hidden inline-flex items-center gap-1.5">
-              <span className="opacity-30">·</span>
               <span className="inline-flex items-center gap-1 capitalize">
                 <span className="w-1.5 h-1.5 rounded-full" style={{ background: priorityColors[task.priority] }} />
                 {task.priority}
@@ -481,7 +471,7 @@ const MyTasks = () => {
                     key={chip.label}
                     className="inline-flex flex-col justify-center rounded-md border bg-background px-2 py-1 min-w-[4.75rem]"
                   >
-                    <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground leading-none">
+                    <span className="text-[11px] font-medium text-muted-foreground leading-none">
                       {chip.label}
                     </span>
                     <span className={cn("text-[13px] font-semibold font-mono-num tabular-nums leading-tight mt-1", chip.tone)}>

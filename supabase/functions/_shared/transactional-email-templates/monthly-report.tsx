@@ -2,7 +2,7 @@
 import * as React from 'npm:react@18.3.1'
 import { Button, Heading, Text, Section } from 'npm:@react-email/components@0.0.22'
 import type { TemplateEntry } from './registry.ts'
-import { EmailShell, h1, text, mutedText, button, APP_URL, colors, StatRow, ProgressBar } from './_layout.tsx'
+import { EmailShell, h1, text, mutedText, button, APP_URL, colors, StatRow, ProgressBar, DateWiseBarChart, type DateWiseBarPoint } from './_layout.tsx'
 
 interface Props {
   recipientName?: string
@@ -11,18 +11,19 @@ interface Props {
   completedTasks?: number
   overdueTasks?: number
   completionPct?: number
+  weeklyTrend?: DateWiseBarPoint[]
 }
 
 const MonthlyReportEmail = ({
-  recipientName, monthLabel, totalTasks = 0, completedTasks = 0, overdueTasks = 0, completionPct = 0,
+  recipientName, monthLabel, totalTasks = 0, completedTasks = 0, overdueTasks = 0, completionPct = 0, weeklyTrend = [],
 }: Props) => (
   <EmailShell
-    preview={`Your ${monthLabel || 'monthly'} TaskFlow summary — ${completionPct}% completion`}
+    preview={`Your ${monthLabel || 'monthly'} TaskFlow summary: ${completionPct}% completion`}
     heroTitle={`${monthLabel || 'Monthly'} report`}
-    heroSubtitle={`Org-wide completion · ${completionPct}%`}
+    heroSubtitle={`Org-wide completion: ${completionPct}%`}
   >
-    <Heading style={h1}>{monthLabel || 'Monthly'} report 📊</Heading>
-    <Text style={text}>Hi{recipientName ? ` ${recipientName}` : ''}, here's a quick summary of activity in TaskFlow.</Text>
+    <Heading style={h1}>{monthLabel || 'Monthly'} report</Heading>
+    <Text style={text}>Hi{recipientName ? ` ${recipientName}` : ''}, here is a date-wise summary of activity in TaskFlow.</Text>
 
     <Section style={{
       background: '#ffffff', border: `1px solid ${colors.border}`,
@@ -30,10 +31,20 @@ const MonthlyReportEmail = ({
     }}>
       <Text style={{ ...text, fontWeight: 700, margin: '0 0 6px', fontSize: '14px' }}>
         Completion rate
-        <span style={{ color: colors.primary, fontWeight: 800 }}> · {completionPct}%</span>
+        <span style={{ color: colors.primary, fontWeight: 800 }}> ({completionPct}%)</span>
       </Text>
       <ProgressBar percent={completionPct} />
     </Section>
+
+    {weeklyTrend.length > 0 && (
+      <DateWiseBarChart
+        title="Week-by-week activity"
+        subtitle="Tasks created vs completed across each week of the month"
+        days={weeklyTrend}
+        primaryLabel="Created"
+        secondaryLabel="Completed"
+      />
+    )}
 
     <StatRow
       items={[

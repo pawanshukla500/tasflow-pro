@@ -21,36 +21,55 @@ import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import SubtaskEditor, { type SubtaskDraft } from "@/components/SubtaskEditor";
 import { EntityLookupField } from "@/components/EntityLookupField";
+import { HulyPriorityIcon, ProjectGlyph } from "@/components/HulyIcons";
 import { useProjectSections } from "@/hooks/useProjectSections";
 import { resolveTaskContainerAssignment, sectionIdForProject } from "@/lib/projectLookup";
 import { isUnknownColumnError, omitTaskHourColumns, parseNonNegativeNumber } from "@/lib/projectBudget";
 
 interface CreateTaskModalProps {
   onClose: () => void;
-  onCreated?: () => void;
+  onCreated?: (createdTaskId?: string) => void;
   initialStatus?: string;
   initialProjectId?: string | null;
+  initialTitle?: string;
+  initialDescription?: string;
+  previewUsers?: UserOption[];
+  previewProjects?: ProjectOption[];
 }
 
 type Priority = "critical" | "high" | "medium" | "low";
 
-const priorities: Priority[] = ["critical", "high", "medium", "low"];
+const priorities: { value: Priority; tier: "P0" | "P1" | "P2" | "P3"; label: string }[] = [
+  { value: "critical", tier: "P0", label: "P0 Critical" },
+  { value: "high", tier: "P1", label: "P1 High" },
+  { value: "medium", tier: "P2", label: "P2 Standard" },
+  { value: "low", tier: "P3", label: "P3 Low" },
+];
 const priorityColorMap: Record<Priority, string> = {
-  critical: "bg-destructive text-destructive-foreground shadow-sm",
-  high: "bg-warning text-warning-foreground shadow-sm",
-  medium: "bg-primary text-primary-foreground shadow-sm",
-  low: "bg-success text-success-foreground shadow-sm",
+  critical: "huly-tier-p0 border font-semibold",
+  high: "huly-tier-p1 border font-semibold",
+  medium: "huly-tier-p2 border font-semibold",
+  low: "huly-tier-p3 border font-semibold",
 };
 
 interface DeptOption { id: string; name: string; }
 interface UserOption { id: string; name: string; department_id: string | null; }
 interface ProjectOption { id: string; name: string; icon: string; color: string; }
 
-const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }: CreateTaskModalProps) => {
+const CreateTaskModal = ({
+  onClose,
+  onCreated,
+  initialStatus,
+  initialProjectId,
+  initialTitle,
+  initialDescription,
+  previewUsers,
+  previewProjects,
+}: CreateTaskModalProps) => {
   const { user } = useAuth();
   const [priority, setPriority] = useState<Priority>("medium");
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
+  const [title, setTitle] = useState(initialTitle || "");
+  const [description, setDescription] = useState(initialDescription || "");
   const [assignees, setAssignees] = useState<string[]>([]);
   const [deptId, setDeptId] = useState("");
   const [projectId, setProjectId] = useState(initialProjectId || "");
@@ -71,8 +90,8 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [departments, setDepartments] = useState<DeptOption[]>([]);
-  const [projects, setProjects] = useState<ProjectOption[]>([]);
-  const [users, setUsers] = useState<UserOption[]>([]);
+  const [projects, setProjects] = useState<ProjectOption[]>(previewProjects || []);
+  const [users, setUsers] = useState<UserOption[]>(previewUsers || []);
   const { sections } = useProjectSections(projectId || undefined);
   const projectLocked = !!initialProjectId;
 
@@ -88,8 +107,8 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
       supabase.from("projects").select("id, name, icon, color").eq("status", "active").order("name"),
     ]).then(([d, u, p]) => {
       setDepartments(d.data || []);
-      setUsers(u.data || []);
-      setProjects((p.data || []) as ProjectOption[]);
+      setUsers((u.data && u.data.length > 0 ? u.data : previewUsers) || []);
+      setProjects(((p.data && p.data.length > 0 ? p.data : previewProjects) || []) as ProjectOption[]);
     });
   }, []);
 
@@ -255,8 +274,12 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
         })();
       }
 
-      toast.success("Task created");
-      onCreated?.();
+      toast.success(
+        assignees.length > 0
+          ? `Task created and ${assignees.length} assignee${assignees.length === 1 ? "" : "s"} notified`
+          : "Task created",
+      );
+      onCreated?.(task?.id);
       onClose();
       if (!pendingFiles.length) {
         window.dispatchEvent(new CustomEvent("task:created", { detail: { taskId: task?.id } }));
@@ -268,6 +291,14 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [onClose]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && canCreate) {
@@ -281,7 +312,7 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
       <div className="modal-scrim" onClick={onClose} />
       <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
         <div
-          className="bg-card rounded-2xl border shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col animate-fade-in overflow-hidden"
+          className="bg-card rounded-xl border border-border w-full max-w-lg max-h-[92vh] flex flex-col animate-fade-in overflow-hidden"
           onKeyDown={onKeyDown}
           role="dialog"
           aria-modal="true"
@@ -293,7 +324,7 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
                 New Task
               </h2>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Title + assignee required · ⌘/Ctrl+Enter to create
+                Title and assignee required. Press Ctrl+Enter to create.
               </p>
             </div>
             <Button variant="ghost" size="icon" className="shrink-0" onClick={onClose} aria-label="Close">
@@ -327,21 +358,102 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label>Assign to *</Label>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label>Assign to *</Label>
+                {user?.id && assignableUsers.some((u) => u.id === user.id) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const selfUser = assignableUsers.find((u) => u.id === user.id);
+                      setAssignees((prev) =>
+                        prev.includes(user.id) ? prev.filter((id) => id !== user.id) : [...prev, user.id],
+                      );
+                      if (selfUser?.department_id) setDeptId(selfUser.department_id);
+                    }}
+                    className={cn(
+                      "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
+                      assignees.includes(user.id)
+                        ? "border-primary/40 bg-primary/12 text-primary"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {assignees.includes(user.id) ? "Assigned to me" : "+ Assign to me"}
+                  </button>
+                )}
+              </div>
+
+              {/* 1-click quick-pick chips for fast single-task assignment */}
+              {assignableUsers.length > 0 && (
+                <div className="flex flex-wrap gap-1.5" aria-label="Quick assign teammates">
+                  {assignableUsers.slice(0, 6).map((u) => {
+                    const selected = assignees.includes(u.id);
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setAssignees((prev) => {
+                            const next = selected ? prev.filter((id) => id !== u.id) : [...prev, u.id];
+                            if (!selected && u.department_id) setDeptId(u.department_id);
+                            return next;
+                          });
+                        }}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors cursor-pointer",
+                          selected
+                            ? "border-primary bg-primary/12 text-primary font-medium"
+                            : "border-border bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground",
+                        )}
+                      >
+                        {selected && <Check className="h-3 w-3" />}
+                        <span className="truncate max-w-[120px]">
+                          {u.name}
+                          {u.id === user?.id ? " (you)" : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <Popover>
                 <PopoverTrigger asChild>
-                  <Button variant="outline" className="w-full justify-start font-normal h-auto min-h-11 py-2.5">
+                  <Button variant="outline" className="w-full justify-start font-normal h-auto min-h-10 py-2">
                     {assignees.length === 0 ? (
-                      <span className="text-muted-foreground flex items-center gap-2">
-                        <Users className="h-4 w-4" />
-                        Select one or more people
+                      <span className="text-muted-foreground flex items-center gap-2 text-xs">
+                        <Users className="h-3.5 w-3.5" />
+                        Search or select from all teammates
                       </span>
                     ) : (
                       <div className="flex flex-wrap gap-1">
                         {assignees.map(id => {
                           const u = users.find(x => x.id === id);
-                          return <Badge key={id} variant="secondary" className="text-xs">{u?.name || "Unknown"}</Badge>;
+                          return (
+                            <Badge key={id} variant="secondary" className="text-xs gap-1 pr-1">
+                              <span>{u?.name || "Unknown"}</span>
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                aria-label={`Remove ${u?.name || "assignee"}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAssignees((prev) => prev.filter((x) => x !== id));
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setAssignees((prev) => prev.filter((x) => x !== id));
+                                  }
+                                }}
+                                className="rounded hover:bg-muted-foreground/20 p-0.5 cursor-pointer"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </span>
+                            </Badge>
+                          );
                         })}
                       </div>
                     )}
@@ -381,6 +493,9 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
                   </div>
                 </PopoverContent>
               </Popover>
+              <p className="text-[11px] text-muted-foreground">
+                Assignees receive instant email, WhatsApp, and in-app alerts.
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -401,7 +516,10 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
                   {!projectLocked && <SelectItem value="none">No project</SelectItem>}
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
-                      {p.icon} {p.name}
+                      <span className="inline-flex items-center gap-2">
+                        <ProjectGlyph icon={p.icon} color={p.color} className="h-3.5 w-3.5 shrink-0" />
+                        <span>{p.name}</span>
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -486,19 +604,24 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
               </div>
 
               <div className="space-y-1.5">
-                <Label>Priority</Label>
-                <div className="flex flex-wrap gap-1.5">
+                <Label>Priority (P0 to P3)</Label>
+                <div className="grid grid-cols-2 gap-1.5">
                   {priorities.map(p => (
                     <button
-                      key={p}
+                      key={p.value}
                       type="button"
-                      aria-pressed={priority === p}
-                      onClick={() => setPriority(p)}
+                      aria-pressed={priority === p.value}
+                      onClick={() => setPriority(p.value)}
                       className={cn(
-                        "min-h-11 px-3 rounded-lg text-xs font-semibold capitalize transition-all",
-                        priority === p ? priorityColorMap[p] : "bg-background border text-muted-foreground hover:border-primary/30",
+                        "min-h-10 px-2.5 rounded-lg text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer",
+                        priority === p.value
+                          ? priorityColorMap[p.value]
+                          : "bg-background border border-border text-muted-foreground hover:border-primary/30 hover:text-foreground",
                       )}
-                    >{p}</button>
+                    >
+                      <HulyPriorityIcon priority={p.tier} />
+                      <span>{p.label}</span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -655,7 +778,7 @@ const CreateTaskModal = ({ onClose, onCreated, initialStatus, initialProjectId }
                   {pendingFiles.length > 0 && (
                     <ul className="space-y-1.5">
                       {pendingFiles.map((f, i) => (
-                        <li key={i} className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-sm">
+                        <li key={i} className="flex items-center gap-2 rounded-md bg-muted/50 px-2.5 py-1.5 text-sm">
                           <FileIcon className="h-4 w-4 text-muted-foreground shrink-0" />
                           <span className="flex-1 truncate">{f.name}</span>
                           <span className="text-xs text-muted-foreground">{(f.size / 1024).toFixed(1)} KB</span>

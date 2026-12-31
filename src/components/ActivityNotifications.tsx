@@ -1,6 +1,7 @@
 import { useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
+import { uniqueRealtimeChannelName } from "@/lib/realtimeChannel";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { notificationActionToPath } from "@/lib/notificationNavigation";
@@ -44,7 +45,7 @@ export default function ActivityNotifications() {
     if (!user?.id) return;
 
     const ch = supabase
-      .channel(`activity-notifications-${user.id}`)
+      .channel(uniqueRealtimeChannelName(`activity-notifications-${user.id}`))
       .on(
         "postgres_changes",
         {

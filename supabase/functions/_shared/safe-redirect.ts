@@ -1,11 +1,13 @@
 /**
- * Normalize an OAuth post-login redirect to a same-origin path/URL.
- * Rejects open redirects (external hosts, protocol-relative, javascript:, etc.).
+ * Normalize an OAuth post-login redirect to an allowlisted origin.
+ * Allows the configured APP_URL plus local development origins (localhost:8080 / 127.0.0.1:8080)
+ * and any comma-separated origins in ALLOWED_REDIRECT_ORIGINS, while rejecting open redirects.
  */
 export function normalizeAppRedirect(
   value: unknown,
   appUrl: string,
-  fallbackPath = "/settings?tab=integrations",
+  fallbackPath = "/integrations?section=email",
+  extraAllowedOrigins: string[] = [],
 ): string {
   const base = (appUrl || "").replace(/\/$/, "");
   const fallback = `${base}${fallbackPath.startsWith("/") ? fallbackPath : `/${fallbackPath}`}`;
@@ -19,11 +21,21 @@ export function normalizeAppRedirect(
     return `${base}${raw}`;
   }
 
+  const allowedOrigins = new Set<string>([
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    ...extraAllowedOrigins.map((o) => o.trim().replace(/\/$/, "")).filter(Boolean),
+  ]);
   try {
-    const app = new URL(base || "https://invalid.local");
+    if (base) allowedOrigins.add(new URL(base).origin);
+  } catch {
+    /* ignore malformed APP_URL */
+  }
+
+  try {
     const target = new URL(raw);
     if (target.protocol !== "https:" && target.protocol !== "http:") return fallback;
-    if (target.origin !== app.origin) return fallback;
+    if (!allowedOrigins.has(target.origin)) return fallback;
     return target.toString();
   } catch {
     return fallback;

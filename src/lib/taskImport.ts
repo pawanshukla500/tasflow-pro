@@ -118,18 +118,30 @@ export function splitEmails(s: string): string[] {
   return s.split(/[,;|\s]+/).map((x) => x.trim()).filter((x) => x.includes("@"));
 }
 
-const PRIORITIES = ["low", "medium", "high", "critical"] as const;
 const STATUSES = new Set(["todo", "in_progress", "pending_review", "done", "blocked"]);
 
 export function parsePriority(val: unknown): "low" | "medium" | "high" | "critical" {
   const s = String(val || "").trim().toLowerCase();
-  return (PRIORITIES as readonly string[]).includes(s) ? (s as (typeof PRIORITIES)[number]) : "medium";
+  if (!s) return "medium";
+  if (s === "critical" || s === "urgent" || s.startsWith("p0")) return "critical";
+  if (s === "high" || s.startsWith("p1")) return "high";
+  if (s === "medium" || s === "standard" || s.startsWith("p2")) return "medium";
+  if (s === "low" || s.startsWith("p3")) return "low";
+  return "medium";
 }
 
 export function parseImportStatus(val: unknown): string {
   const raw = String(val || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   if (!raw) return "todo";
-  const normalized = normalizeTaskStatus(raw === "complete" || raw === "completed" ? "done" : raw);
+  const mapped =
+    raw === "complete" || raw === "completed"
+      ? "done"
+      : raw === "to_do" || raw === "backlog"
+        ? "todo"
+        : raw === "in_review" || raw === "review"
+          ? "pending_review"
+          : raw;
+  const normalized = normalizeTaskStatus(mapped);
   return STATUSES.has(normalized) ? normalized : "todo";
 }
 

@@ -2,22 +2,60 @@ import { supabase } from "@/integrations/supabase/client";
 import type { ProjectFlowMode, ProjectRow, ProjectStatus, ProjectView } from "@/lib/projects";
 import { isProjectView } from "@/lib/projects";
 import { parseNonNegativeNumber } from "@/lib/projectBudget";
+import {
+  deriveProjectIdentifier,
+  getLocalProjectMeta,
+  normalizeProjectHealth,
+  normalizeProjectLifecycleStatus,
+  normalizeProjectTier,
+  saveLocalProjectMeta,
+  type ProjectHealthStatus,
+  type ProjectLifecycleStatus,
+  type ProjectPriorityTier,
+} from "@/lib/hulyTracker";
+
+const LEGACY_DB_VIEWS = new Set(["board", "list", "calendar", "workflows"]);
+
+function isMissingColumnError(err: { message?: string; code?: string } | null | undefined): boolean {
+  if (!err) return false;
+  return /does not exist|42703|PGRST204|schema cache|projects_default_view_check/i.test(
+    `${err.code || ""} ${err.message || ""}`,
+  );
+}
 
 function mapProject(row: Record<string, unknown>): ProjectRow {
+  const id = String(row.id);
+  const name = String(row.name || "");
+  const localMeta = getLocalProjectMeta(id);
   const status = row.status === "archived" ? "archived" : "active";
   const view = isProjectView(String(row.default_view || "")) ? (row.default_view as ProjectView) : "board";
   const flow_mode: ProjectFlowMode = row.flow_mode === "sequential" ? "sequential" : "parallel";
+
+  const rawTier = row.priority_tier ?? localMeta?.priority_tier;
+  const rawIdentifier = (row.identifier as string | null | undefined) ?? localMeta?.identifier;
+  const rawHealth = row.health_status ?? localMeta?.health_status;
+  const rawLifecycle =
+    row.lifecycle_status ??
+    localMeta?.lifecycle_status ??
+    (rawHealth === "completed" ? "completed" : "created");
+
   return {
-    id: String(row.id),
+    id,
     organization_id: (row.organization_id as string | null) ?? null,
     department_id: (row.department_id as string | null) ?? null,
-    name: String(row.name || ""),
+    name,
     description: (row.description as string | null) ?? null,
-    icon: String(row.icon || "📁"),
-    color: String(row.color || "#0D9488"),
+    icon: String(row.icon || "folder"),
+    color: String(row.color || "#3364E2"),
     status: status as ProjectStatus,
     default_view: view,
     flow_mode,
+    priority_tier: normalizeProjectTier(typeof rawTier === "string" ? rawTier : undefined),
+    identifier: deriveProjectIdentifier(name, rawIdentifier),
+    health_status: normalizeProjectHealth(typeof rawHealth === "string" ? rawHealth : undefined),
+    lifecycle_status: normalizeProjectLifecycleStatus(
+      typeof rawLifecycle === "string" ? rawLifecycle : undefined,
+    ),
     start_date: (row.start_date as string | null) ?? null,
     due_date: (row.due_date as string | null) ?? null,
     budget_amount: parseNonNegativeNumber(row.budget_amount),
@@ -58,6 +96,10 @@ export type ProjectWrite = {
   status?: ProjectStatus;
   default_view?: ProjectView;
   flow_mode?: ProjectFlowMode;
+  priority_tier?: ProjectPriorityTier;
+  identifier?: string;
+  health_status?: ProjectHealthStatus;
+  lifecycle_status?: ProjectLifecycleStatus;
   start_date?: string | null;
   due_date?: string | null;
   budget_amount?: number | null;
@@ -68,49 +110,130 @@ export type ProjectWrite = {
 };
 
 export async function createProject(input: ProjectWrite): Promise<ProjectRow> {
-  const { data, error } = await supabase
-    .from("projects")
-    .insert({
-      name: input.name.trim(),
-      description: input.description?.trim() || null,
-      icon: input.icon || "📁",
-      color: input.color || "#0D9488",
-      department_id: input.department_id || null,
-      status: input.status || "active",
-      default_view: input.default_view || "board",
-      flow_mode: input.flow_mode || "parallel",
-      start_date: input.start_date || null,
-      due_date: input.due_date || null,
-      budget_amount: input.budget_amount ?? null,
-      budget_currency: input.budget_currency || "INR",
-      allocated_hours: input.allocated_hours ?? null,
-      organization_id: input.organization_id || null,
-      created_by: input.created_by || null,
-    })
-    .select("*")
-    .single();
-  if (error) throw error;
-  return mapProject(data as Record<string, unknown>);
+  const tier = normalizeProjectTier(input.priority_tier);
+  const identifier = deriveProjectIdentifier(input.name, input.identifier);
+  const health = normalizeProjectHealth(input.health_status);
+  const lifecycle = normalizeProjectLifecycleStatus(input.lifecycle_status);
+  const basePayload: Record<string, unknown> = {
+    name: input.name.trim(),
+    description: input.description?.trim() || null,
+    icon: input.icon || "rocket",
+    color: input.color || "#3364E2",
+    department_id: input.department_id || null,
+    status: input.status || "active",
+    default_view: input.default_view || "overview",
+    flow_mode: input.flow_mode || "parallel",
+    start_date: input.start_date || null,
+    due_date: input.due_date || null,
+    budget_amount: input.budget_amount ?? null,
+    budget_currency: input.budget_currency || "INR",
+    allocated_hours: input.allocated_hours ?? null,
+    organization_id: input.organization_id || null,
+    created_by: input.created_by || null,
+  };
+
+  const extendedPayload = {
+    ...basePayload,
+    priority_tier: tier,
+    identifier,
+    health_status: health,
+    lifecycle_status: lifecycle,
+  };
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let res = await (supabase as any).from("projects").insert(extendedPayload).select("*").single();
+  if (res.error && isMissingColumnError(res.error)) {
+    const legacyView = LEGACY_DB_VIEWS.has(String(basePayload.default_view))
+      ? basePayload.default_view
+      : "board";
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    res = await (supabase as any)
+      .from("projects")
+      .insert({ ...basePayload, default_view: legacyView })
+      .select("*")
+      .single();
+  }
+  if (res.error) throw res.error;
+  const createdId = String(res.data.id);
+  saveLocalProjectMeta(createdId, {
+    priority_tier: tier,
+    identifier,
+    health_status: health,
+    lifecycle_status: lifecycle,
+  });
+  return mapProject({
+    ...(res.data as Record<string, unknown>),
+    priority_tier: tier,
+    identifier,
+    health_status: health,
+    lifecycle_status: lifecycle,
+  });
 }
 
 export async function updateProject(id: string, patch: Partial<ProjectWrite>): Promise<ProjectRow> {
-  const payload: Record<string, unknown> = {};
-  if (patch.name != null) payload.name = patch.name.trim();
-  if (patch.description !== undefined) payload.description = patch.description?.trim() || null;
-  if (patch.icon != null) payload.icon = patch.icon;
-  if (patch.color != null) payload.color = patch.color;
-  if (patch.department_id !== undefined) payload.department_id = patch.department_id || null;
-  if (patch.status != null) payload.status = patch.status;
-  if (patch.default_view != null) payload.default_view = patch.default_view;
-  if (patch.flow_mode != null) payload.flow_mode = patch.flow_mode;
-  if (patch.start_date !== undefined) payload.start_date = patch.start_date || null;
-  if (patch.due_date !== undefined) payload.due_date = patch.due_date || null;
-  if (patch.budget_amount !== undefined) payload.budget_amount = patch.budget_amount;
-  if (patch.budget_currency != null) payload.budget_currency = patch.budget_currency || "INR";
-  if (patch.allocated_hours !== undefined) payload.allocated_hours = patch.allocated_hours;
-  const { data, error } = await supabase.from("projects").update(payload).eq("id", id).select("*").single();
-  if (error) throw error;
-  return mapProject(data as Record<string, unknown>);
+  const localPatch: {
+    priority_tier?: ProjectPriorityTier;
+    identifier?: string;
+    health_status?: ProjectHealthStatus;
+    lifecycle_status?: ProjectLifecycleStatus;
+  } = {};
+  if (patch.priority_tier) localPatch.priority_tier = normalizeProjectTier(patch.priority_tier);
+  if (patch.identifier !== undefined) localPatch.identifier = patch.identifier.trim().toUpperCase();
+  if (patch.health_status) localPatch.health_status = normalizeProjectHealth(patch.health_status);
+  if (patch.lifecycle_status) {
+    localPatch.lifecycle_status = normalizeProjectLifecycleStatus(patch.lifecycle_status);
+  }
+  if (Object.keys(localPatch).length > 0) {
+    saveLocalProjectMeta(id, localPatch);
+  }
+
+  const basePayload: Record<string, unknown> = {};
+  if (patch.name != null) basePayload.name = patch.name.trim();
+  if (patch.description !== undefined) basePayload.description = patch.description?.trim() || null;
+  if (patch.icon != null) basePayload.icon = patch.icon;
+  if (patch.color != null) basePayload.color = patch.color;
+  if (patch.department_id !== undefined) basePayload.department_id = patch.department_id || null;
+  if (patch.status != null) basePayload.status = patch.status;
+  if (patch.default_view != null) basePayload.default_view = patch.default_view;
+  if (patch.flow_mode != null) basePayload.flow_mode = patch.flow_mode;
+  if (patch.start_date !== undefined) basePayload.start_date = patch.start_date || null;
+  if (patch.due_date !== undefined) basePayload.due_date = patch.due_date || null;
+  if (patch.budget_amount !== undefined) basePayload.budget_amount = patch.budget_amount;
+  if (patch.budget_currency != null) basePayload.budget_currency = patch.budget_currency || "INR";
+  if (patch.allocated_hours !== undefined) basePayload.allocated_hours = patch.allocated_hours;
+
+  const extendedPayload: Record<string, unknown> = {
+    ...basePayload,
+    ...(localPatch.priority_tier ? { priority_tier: localPatch.priority_tier } : {}),
+    ...(localPatch.identifier ? { identifier: localPatch.identifier } : {}),
+    ...(localPatch.health_status ? { health_status: localPatch.health_status } : {}),
+    ...(localPatch.lifecycle_status ? { lifecycle_status: localPatch.lifecycle_status } : {}),
+  };
+
+  if (Object.keys(extendedPayload).length === 0) {
+    const existing = await getProject(id);
+    if (!existing) throw new Error("Project not found");
+    return existing;
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let res = await (supabase as any).from("projects").update(extendedPayload).eq("id", id).select("*").single();
+  if (res.error && isMissingColumnError(res.error)) {
+    const fallbackPayload = { ...basePayload };
+    if (fallbackPayload.default_view && !LEGACY_DB_VIEWS.has(String(fallbackPayload.default_view))) {
+      delete fallbackPayload.default_view;
+    }
+    if (Object.keys(fallbackPayload).length > 0) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      res = await (supabase as any).from("projects").update(fallbackPayload).eq("id", id).select("*").single();
+    } else {
+      const existing = await getProject(id);
+      if (!existing) throw new Error("Project not found");
+      return existing;
+    }
+  }
+  if (res.error) throw res.error;
+  return mapProject(res.data as Record<string, unknown>);
 }
 
 export async function archiveProject(id: string): Promise<void> {

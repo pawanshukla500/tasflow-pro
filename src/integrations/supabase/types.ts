@@ -603,6 +603,197 @@ export type Database = {
         }
         Relationships: []
       }
+      user_email_accounts: {
+        Row: {
+          access_token_ciphertext: string | null
+          created_at: string
+          credentials_ciphertext: string | null
+          display_name: string | null
+          email_address: string
+          expires_at: string | null
+          id: string
+          imap_host: string | null
+          imap_port: number | null
+          imap_secure: boolean | null
+          last_error: string | null
+          last_synced_at: string | null
+          organization_id: string | null
+          provider: string
+          refresh_token_ciphertext: string | null
+          scope: string
+          smtp_host: string | null
+          smtp_port: number | null
+          smtp_secure: boolean | null
+          status: string
+          sync_cursor: string | null
+          sync_enabled: boolean
+          synced_count: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          access_token_ciphertext?: string | null
+          created_at?: string
+          credentials_ciphertext?: string | null
+          display_name?: string | null
+          email_address: string
+          expires_at?: string | null
+          id?: string
+          imap_host?: string | null
+          imap_port?: number | null
+          imap_secure?: boolean | null
+          last_error?: string | null
+          last_synced_at?: string | null
+          organization_id?: string | null
+          provider: string
+          refresh_token_ciphertext?: string | null
+          scope?: string
+          smtp_host?: string | null
+          smtp_port?: number | null
+          smtp_secure?: boolean | null
+          status?: string
+          sync_cursor?: string | null
+          sync_enabled?: boolean
+          synced_count?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          access_token_ciphertext?: string | null
+          created_at?: string
+          credentials_ciphertext?: string | null
+          display_name?: string | null
+          email_address?: string
+          expires_at?: string | null
+          id?: string
+          imap_host?: string | null
+          imap_port?: number | null
+          imap_secure?: boolean | null
+          last_error?: string | null
+          last_synced_at?: string | null
+          organization_id?: string | null
+          provider?: string
+          refresh_token_ciphertext?: string | null
+          scope?: string
+          smtp_host?: string | null
+          smtp_port?: number | null
+          smtp_secure?: boolean | null
+          status?: string
+          sync_cursor?: string | null
+          sync_enabled?: boolean
+          synced_count?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_email_accounts_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      inbox_emails: {
+        Row: {
+          account_id: string
+          attachments: Json
+          body_html: string | null
+          body_text: string | null
+          cc_addresses: Json
+          created_at: string
+          folder: string
+          has_attachments: boolean
+          id: string
+          is_archived: boolean
+          is_read: boolean
+          is_starred: boolean
+          labels: Json
+          linked_task_id: string | null
+          organization_id: string | null
+          provider_message_id: string
+          received_at: string
+          sender_email: string
+          sender_name: string | null
+          snippet: string | null
+          subject: string
+          thread_id: string | null
+          to_addresses: Json
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          account_id: string
+          attachments?: Json
+          body_html?: string | null
+          body_text?: string | null
+          cc_addresses?: Json
+          created_at?: string
+          folder?: string
+          has_attachments?: boolean
+          id?: string
+          is_archived?: boolean
+          is_read?: boolean
+          is_starred?: boolean
+          labels?: Json
+          linked_task_id?: string | null
+          organization_id?: string | null
+          provider_message_id: string
+          received_at?: string
+          sender_email: string
+          sender_name?: string | null
+          snippet?: string | null
+          subject?: string
+          thread_id?: string | null
+          to_addresses?: Json
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          account_id?: string
+          attachments?: Json
+          body_html?: string | null
+          body_text?: string | null
+          cc_addresses?: Json
+          created_at?: string
+          folder?: string
+          has_attachments?: boolean
+          id?: string
+          is_archived?: boolean
+          is_read?: boolean
+          is_starred?: boolean
+          labels?: Json
+          linked_task_id?: string | null
+          organization_id?: string | null
+          provider_message_id?: string
+          received_at?: string
+          sender_email?: string
+          sender_name?: string | null
+          snippet?: string | null
+          subject?: string
+          thread_id?: string | null
+          to_addresses?: Json
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "inbox_emails_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "user_email_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inbox_emails_linked_task_id_fkey"
+            columns: ["linked_task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       user_google_connections: {
         Row: {
           access_token_ciphertext: string | null

@@ -3,6 +3,7 @@ import {
   encryptToken,
   exchangeCodeForTokens,
   fetchGoogleUserInfo,
+  hasGmailScope,
   adminClient,
 } from "../_shared/google-oauth.ts";
 import { normalizeAppRedirect } from "../_shared/safe-redirect.ts";
@@ -15,7 +16,8 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   const appUrl = Deno.env.get("APP_URL") || Deno.env.get("VITE_APP_URL") || "";
-  const fallback = `${appUrl.replace(/\/$/, "")}/settings?tab=integrations`;
+  const extraOrigins = (Deno.env.get("ALLOWED_REDIRECT_ORIGINS") || "").split(",");
+  const fallback = `${appUrl.replace(/\/$/, "")}/integrations?section=email`;
 
   try {
     const url = new URL(req.url);
@@ -42,9 +44,14 @@ Deno.serve(async (req) => {
     const googleUser = await fetchGoogleUserInfo(tokens.access_token);
     if (!googleUser.email) throw new Error("Google account did not return an email address");
 
+    const normalizedEmail = googleUser.email.toLowerCase();
+    const grantedScope = tokens.scope ?? "";
+    const gmailGranted = hasGmailScope(grantedScope);
+    const accessCiphertext = await encryptToken(tokens.access_token);
+
     const { data: existing } = await admin
       .from("user_google_connections")
-      .select("refresh_token_ciphertext")
+      .select("refresh_token_ciphertext, gmail_tasks_enabled")
       .eq("user_id", stateRow.user_id)
       .maybeSingle();
 
@@ -59,19 +66,44 @@ Deno.serve(async (req) => {
     const { error: upsertErr } = await admin.from("user_google_connections").upsert({
       user_id: stateRow.user_id,
       organization_id: stateRow.organization_id,
-      google_email: googleUser.email.toLowerCase(),
+      google_email: normalizedEmail,
       google_sub: googleUser.sub ?? null,
-      scope: tokens.scope ?? "",
-      access_token_ciphertext: await encryptToken(tokens.access_token),
+      scope: grantedScope,
+      access_token_ciphertext: accessCiphertext,
       refresh_token_ciphertext: refreshCiphertext,
       expires_at: expiresAt,
       calendar_sync_enabled: true,
+      gmail_tasks_enabled: gmailGranted || Boolean(existing?.gmail_tasks_enabled),
     }, { onConflict: "user_id" });
     if (upsertErr) throw upsertErr;
 
-    const target = normalizeAppRedirect(stateRow.redirect_to, appUrl);
+    // Also register/refresh the email inbox account when Gmail scope was granted
+    if (gmailGranted) {
+      await admin.from("user_email_accounts").upsert({
+        user_id: stateRow.user_id,
+        organization_id: stateRow.organization_id,
+        provider: "gmail_oauth",
+        email_address: normalizedEmail,
+        display_name: googleUser.name ?? normalizedEmail,
+        status: "connected",
+        scope: grantedScope,
+        access_token_ciphertext: accessCiphertext,
+        refresh_token_ciphertext: refreshCiphertext,
+        expires_at: expiresAt,
+        sync_enabled: true,
+        last_error: null,
+      }, { onConflict: "user_id,provider,email_address" });
+    }
+
+    const target = normalizeAppRedirect(
+      stateRow.redirect_to,
+      appUrl,
+      "/integrations?section=email",
+      extraOrigins,
+    );
     const separator = target.includes("?") ? "&" : "?";
-    return redirect(`${target}${separator}google=connected`);
+    const statusParam = gmailGranted ? "gmail=connected&google=connected" : "google=connected";
+    return redirect(`${target}${separator}${statusParam}`);
   } catch (err) {
     const reason = encodeURIComponent(err instanceof Error ? err.message : "google_connection_failed");
     return redirect(`${fallback}&google=error&reason=${reason}`);

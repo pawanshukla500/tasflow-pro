@@ -10,14 +10,16 @@ import { adminClient, getUserScopedClient, validatePat } from "../_shared/mcp-au
 import { allTools, toolsByName, type ToolContext } from "./tools/index.ts";
 
 const PROTOCOL_VERSION = "2025-06-18";
-const SERVER_INFO = { name: "taskflow-pro", version: "1.0.0", title: "TaskFlow Pro" };
+const SERVER_INFO = { name: "taskflow-pro", version: "2.0.0", title: "TaskFlow Pro" };
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
+const RESOURCE_METADATA_URL = `${SUPABASE_URL}/functions/v1/mcp-oauth/.well-known/oauth-protected-resource`;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, mcp-session-id, mcp-protocol-version",
-  "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version",
+  "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version, www-authenticate",
 };
 
 interface JsonRpcMessage {
@@ -100,12 +102,17 @@ Deno.serve(async (req) => {
     return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
   }
 
-  // Authenticate the PAT before any data access. Accept "Bearer <token>",
-  // "bearer <token>", or a bare token — some clients omit the prefix.
+  // Authenticate either an OAuth 2.1 token (ChatGPT / Claude / Grok) or a PAT
+  // (Cursor / Claude Code / Antigravity / Codex). On 401 return RFC 9728
+  // WWW-Authenticate resource_metadata so OAuth MCP clients auto-discover login.
   const authHeader = req.headers.get("Authorization") || "";
   const rawToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+  const oauthChallenge = `Bearer resource_metadata="${RESOURCE_METADATA_URL}", scope="tasks:read tasks:write projects:read projects:write inbox:read"`;
+
   if (!rawToken) {
-    return jsonResponse(rpcError(null, -32001, "Missing access token"), 401);
+    return jsonResponse(rpcError(null, -32001, "Missing access token"), 401, {
+      "WWW-Authenticate": oauthChallenge,
+    });
   }
 
   let ctx: ToolContext;
@@ -115,7 +122,9 @@ Deno.serve(async (req) => {
     const client = await getUserScopedClient(pat);
     ctx = { client, userId: pat.userId, email: pat.email, organizationId: pat.organizationId };
   } catch (err) {
-    return jsonResponse(rpcError(null, -32001, (err as Error).message), 401);
+    return jsonResponse(rpcError(null, -32001, (err as Error).message), 401, {
+      "WWW-Authenticate": oauthChallenge,
+    });
   }
 
   let body: unknown;
@@ -140,9 +149,9 @@ Deno.serve(async (req) => {
     : jsonResponse(response);
 });
 
-function jsonResponse(body: unknown, status = 200) {
+function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", ...extraHeaders },
   });
 }

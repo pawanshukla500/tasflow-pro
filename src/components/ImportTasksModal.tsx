@@ -12,7 +12,6 @@ import { toast } from "sonner";
 import { formatDateIST } from "@/lib/time";
 import {
   IMPORT_CHUNK_SIZE,
-  TASK_IMPORT_HEADERS,
   TASK_IMPORT_TEMPLATE_FILENAME,
   buildTaskInsertRow,
   chunkRows,
@@ -23,6 +22,7 @@ import {
   type ImportProject,
   type ParsedImportRow,
 } from "@/lib/taskImport";
+import { buildTaskImportWorkbook } from "@/lib/excelTemplate";
 
 // exceljs (~23MB) and xlsx (~7MB) are loaded on demand — never in the initial bundle.
 type XlsxModule = typeof import("xlsx");
@@ -32,20 +32,25 @@ async function loadXlsx(): Promise<XlsxModule> {
   return xlsxModule;
 }
 
-interface Props { onClose: () => void; onImported?: () => void; }
+interface Props {
+  onClose: () => void;
+  onImported?: () => void;
+  previewProfiles?: ImportProfile[];
+  previewProjects?: ImportProject[];
+}
 
 function hoursLabel(row: ParsedImportRow): string {
   const est = row.estimatedHours != null ? `${row.estimatedHours}h` : null;
   const logged = row.loggedHours != null ? `${row.loggedHours}h` : null;
   if (est && logged) return `${est} / ${logged}`;
-  return est || logged || "—";
+  return est || logged || "Not set";
 }
 
-export default function ImportTasksModal({ onClose, onImported }: Props) {
+export default function ImportTasksModal({ onClose, onImported, previewProfiles, previewProjects }: Props) {
   const { user } = useAuth();
-  const [profiles, setProfiles] = useState<ImportProfile[]>([]);
-  const [projects, setProjects] = useState<ImportProject[]>([]);
-  const [lookupsReady, setLookupsReady] = useState(false);
+  const [profiles, setProfiles] = useState<ImportProfile[]>(previewProfiles || []);
+  const [projects, setProjects] = useState<ImportProject[]>(previewProjects || []);
+  const [lookupsReady, setLookupsReady] = useState(Boolean(previewProfiles && previewProjects));
   const [rows, setRows] = useState<ParsedImportRow[]>([]);
   const [fileName, setFileName] = useState("");
   const [parsing, setParsing] = useState(false);
@@ -53,6 +58,12 @@ export default function ImportTasksModal({ onClose, onImported }: Props) {
   const [importedCount, setImportedCount] = useState(0);
 
   useEffect(() => {
+    if (!user && previewProfiles && previewProjects) {
+      setProfiles(previewProfiles);
+      setProjects(previewProjects);
+      setLookupsReady(true);
+      return;
+    }
     let cancelled = false;
     const orgId = (user?.profile as { organization_id?: string | null } | undefined)?.organization_id;
     let projectQuery = supabase.from("projects").select("id, name, status");
@@ -68,73 +79,19 @@ export default function ImportTasksModal({ onClose, onImported }: Props) {
         resolveAccessScope(user),
         user?.id,
       );
-      setProfiles(scoped);
-      setProjects(
-        ((projectRes.data || []) as ImportProject[]).filter((p) => !p.status || p.status === "active"),
+      setProfiles(scoped.length > 0 ? scoped : (previewProfiles || []));
+      const activeProjects = ((projectRes.data || []) as ImportProject[]).filter(
+        (p) => !p.status || p.status === "active",
       );
+      setProjects(activeProjects.length > 0 ? activeProjects : (previewProjects || []));
       setLookupsReady(true);
     });
 
     return () => { cancelled = true; };
-  }, [user]);
+  }, [user, previewProfiles, previewProjects]);
 
   const downloadTemplate = async () => {
-    const ExcelJS = (await import("exceljs")).default;
-    const wb = new ExcelJS.Workbook();
-    wb.creator = "TaskFlow Pro";
-    const ws = wb.addWorksheet("Tasks");
-    const members = wb.addWorksheet("Members");
-    members.state = "hidden";
-
-    members.addRow(["Name", "Email"]);
-    profiles.forEach((p) => members.addRow([p.name, p.email]));
-
-    ws.columns = [
-      { header: TASK_IMPORT_HEADERS[0], key: "title", width: 36 },
-      { header: TASK_IMPORT_HEADERS[1], key: "description", width: 44 },
-      { header: TASK_IMPORT_HEADERS[2], key: "assignee", width: 26 },
-      { header: TASK_IMPORT_HEADERS[3], key: "email", width: 28 },
-      { header: TASK_IMPORT_HEADERS[4], key: "due", width: 14 },
-      { header: TASK_IMPORT_HEADERS[5], key: "priority", width: 12 },
-      { header: TASK_IMPORT_HEADERS[6], key: "status", width: 16 },
-      { header: TASK_IMPORT_HEADERS[7], key: "project", width: 22 },
-      { header: TASK_IMPORT_HEADERS[8], key: "estimated", width: 16 },
-      { header: TASK_IMPORT_HEADERS[9], key: "logged", width: 14 },
-    ];
-    ws.getRow(1).font = { bold: true };
-    ws.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE0E7FF" } };
-
-    ws.addRow([
-      "Prepare Q2 sales report",
-      "Compile sales numbers from all regions and prepare summary deck for MD review.",
-      profiles[0]?.name || "Rahul Sharma",
-      profiles[0]?.email || "",
-      "30-Apr-2026",
-      "medium",
-      "todo",
-      projects[0]?.name || "",
-      "4",
-      "0",
-    ]);
-
-    const lastMemberRow = profiles.length + 1;
-    if (profiles.length > 0) {
-      for (let row = 2; row <= 1000; row++) {
-        ws.getCell(`C${row}`).dataValidation = {
-          type: "list",
-          allowBlank: true,
-          formulae: [`Members!$A$2:$A$${lastMemberRow}`],
-          showErrorMessage: false,
-          promptTitle: "Pick a teammate",
-          prompt: "Choose from the list, or type names separated by commas for multiple assignees.",
-          showInputMessage: true,
-        } as never;
-      }
-    }
-    for (let row = 2; row <= 1000; row++) {
-      ws.getCell(`B${row}`).alignment = { wrapText: true, vertical: "top" };
-    }
-
+    const wb = await buildTaskImportWorkbook({ profiles, projects });
     const buf = await wb.xlsx.writeBuffer();
     const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     const url = URL.createObjectURL(blob);
@@ -143,12 +100,12 @@ export default function ImportTasksModal({ onClose, onImported }: Props) {
     a.download = TASK_IMPORT_TEMPLATE_FILENAME;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success("Template downloaded — fill Title, then optional assignee, project, hours, and due date");
+    toast.success("Excel template downloaded with dropdown data validations for Assignee, Project, Priority, Status, Date, and Hours.");
   };
 
   const handleFile = async (file: File) => {
     if (!lookupsReady) {
-      toast.error("Still loading team and projects — try again in a moment");
+      toast.error("Still loading team and projects. Try again in a moment.");
       return;
     }
     setParsing(true);
@@ -252,31 +209,36 @@ export default function ImportTasksModal({ onClose, onImported }: Props) {
     <>
       <div className="modal-scrim" onClick={onClose} />
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="bg-card rounded-2xl border border-border/80 shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col animate-fade-in overflow-hidden">
+        <div className="bg-card rounded-xl border border-border w-full max-w-5xl max-h-[90vh] flex flex-col animate-fade-in overflow-hidden">
           <div className="flex items-center justify-between p-4 border-b">
             <div>
               <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
                 <FileSpreadsheet className="h-5 w-5 text-primary" />Import tasks from Excel / CSV
               </h2>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Required: <strong>Title</strong>. Optional: Description, Assignee, Email, Due Date, Priority, Status, Project, Estimated hours, Logged hours.
+                Required: <strong>Title</strong>. Validated dropdowns: Assignee (auto-fills Email), Project, Priority (P0 to P3), Status, Due Date, and Hours.
               </p>
             </div>
-            <Button variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
+            <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></Button>
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             {rows.length === 0 ? (
               <>
-                <div className="flex items-center justify-between gap-2 bg-muted/40 border rounded-md px-3 py-2.5">
-                  <div className="flex items-center gap-2 text-xs">
-                    <FileSpreadsheet className="h-4 w-4 text-muted-foreground" />
-                    <span className="text-foreground">
-                      Download the Excel template — headers, one example row, and a hidden Members list.
-                    </span>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-muted/40 border rounded-md px-3.5 py-3">
+                  <div className="flex items-start gap-2.5 text-xs">
+                    <FileSpreadsheet className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="font-medium text-foreground">
+                        Download Excel template with built-in Data Validation dropdowns
+                      </p>
+                      <p className="text-muted-foreground">
+                        Includes dropdowns for Assignee ({profiles.length}), Project ({projects.length}), Priority (P0 to P3), Status, Date format, Hours (&gt;= 0), auto VLOOKUP email, and an Instructions sheet.
+                      </p>
+                    </div>
                   </div>
-                  <Button variant="outline" size="sm" onClick={downloadTemplate} className="shrink-0" disabled={!lookupsReady}>
-                    <Download className="h-3.5 w-3.5 mr-1.5" />Download template
+                  <Button variant="outline" size="sm" onClick={downloadTemplate} className="shrink-0" disabled={!lookupsReady} data-testid="download-excel-template-btn">
+                    <Download className="h-3.5 w-3.5 mr-1.5" />Download template (.xlsx)
                   </Button>
                 </div>
                 <label className="block border rounded-lg p-8 text-center cursor-pointer hover:border-foreground/30 transition-colors bg-muted/20">
@@ -334,7 +296,7 @@ export default function ImportTasksModal({ onClose, onImported }: Props) {
                         <tr key={r.rowIdx} className="border-t">
                           <td className="px-2 py-1.5 text-muted-foreground tabular-nums">{r.rowIdx}</td>
                           <td className="px-2 py-1.5 text-foreground">
-                            <div className="line-clamp-2">{r.title || "—"}</div>
+                            <div className="line-clamp-2">{r.title || "Missing title"}</div>
                           </td>
                           <td className="px-2 py-1.5">
                             {r.matched.length > 0 ? (
@@ -353,7 +315,7 @@ export default function ImportTasksModal({ onClose, onImported }: Props) {
                               <span className="text-foreground font-mono-num tabular-nums">
                                 {formatDateIST(r.dueDate, { day: "2-digit", month: "short" })}
                               </span>
-                            ) : <span className="text-warning">—</span>}
+                            ) : <span className="text-warning">None</span>}
                           </td>
                           <td className="px-2 py-1.5">
                             {r.projectName ? (
@@ -361,7 +323,7 @@ export default function ImportTasksModal({ onClose, onImported }: Props) {
                             ) : r.projectRaw ? (
                               <span className="text-warning">{r.projectRaw}</span>
                             ) : (
-                              <span className="text-muted-foreground">—</span>
+                              <span className="text-muted-foreground">None</span>
                             )}
                           </td>
                           <td className="px-2 py-1.5 capitalize text-muted-foreground">{r.priority}</td>
@@ -371,7 +333,7 @@ export default function ImportTasksModal({ onClose, onImported }: Props) {
                             {r.rowStatus === "no-match" && <Badge variant="outline" className="text-[10px] border-warning text-warning">no-match</Badge>}
                             {r.rowStatus === "missing-title" && <Badge variant="outline" className="text-[10px] border-destructive text-destructive">missing-title</Badge>}
                             {r.warnings.length > 0 && r.rowStatus !== "missing-title" && (
-                              <div className="text-[10px] text-warning mt-1">{r.warnings.join(" · ")}</div>
+                              <div className="text-[10px] text-warning mt-1">{r.warnings.join(", ")}</div>
                             )}
                           </td>
                         </tr>

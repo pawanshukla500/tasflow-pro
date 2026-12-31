@@ -1,8 +1,10 @@
-import { createContext, useContext, useEffect, useState, ReactNode, useCallback } from "react";
+import { createContext, useContext, useEffect, useState, useRef, ReactNode, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables, Enums } from "@/integrations/supabase/types";
 import {
   firebaseSignIn,
+  firebaseSignInWithGoogle,
+  consumeFirebaseGoogleRedirectResult,
   firebaseSignUpOrSignIn,
   firebaseSignOutUser,
   subscribeFirebaseAuth,
@@ -44,6 +46,9 @@ interface AuthContextType {
   user: AuthUser | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
+  signInWithGoogle: (options?: {
+    loginHint?: string;
+  }) => Promise<{ redirected: boolean; needsOrganization: boolean; email: string; name: string }>;
   signUp: (email: string, password: string, name: string) => Promise<void>;
   registerOrganization: (params: {
     orgName: string;
@@ -82,10 +87,11 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const authActionInFlightRef = useRef(false);
 
   const fetchUserData = useCallback(async (userId: string, email: string) => {
     const [profileRes, rolesRes, deptMgrRes] = await Promise.all([
-      supabase.from("profiles").select("*").eq("id", userId).single(),
+      supabase.from("profiles").select("*").eq("id", userId).maybeSingle(),
       supabase.from("user_roles").select("role").eq("user_id", userId),
       supabase.from("department_managers").select("department_id").eq("user_id", userId),
     ]);
@@ -114,7 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!orgErr && org) organization = org as Organization;
     }
 
-    setUser({
+    const nextUser: AuthUser = {
       id: userId,
       email,
       profile: profileRes.data,
@@ -122,14 +128,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       roles,
       managedDepartments: managedDepts,
       departmentName,
-    });
+    };
+    setUser(nextUser);
+    return nextUser;
   }, []);
 
   useEffect(() => {
     let currentUid: string | null = null;
     let bridged = false;
+    let settled = false;
+
+    // Failsafe so a stalled Firebase IndexedDB or offline auth check never traps the app on a blank/loading screen.
+    const bootTimer = window.setTimeout(() => {
+      if (!settled) {
+        console.warn("Auth initialization timed out; falling back to signed-out state.");
+        setLoading(false);
+      }
+    }, 6000);
+
+    // Consume any redirect-based Google sign-in result before subscribing
+    void consumeFirebaseGoogleRedirectResult();
 
     const unsubFirebase = subscribeFirebaseAuth(async (fbUser) => {
+      settled = true;
+      window.clearTimeout(bootTimer);
       if (!fbUser) {
         currentUid = null;
         bridged = false;
@@ -140,6 +162,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (fbUser.uid === currentUid && bridged) {
         setLoading(false);
+        return;
+      }
+
+      // Avoid double-bridging when an explicit signIn / signInWithGoogle / register flow is running.
+      if (authActionInFlightRef.current) {
         return;
       }
 
@@ -162,10 +189,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    return () => unsubFirebase();
+    return () => {
+      window.clearTimeout(bootTimer);
+      unsubFirebase();
+    };
   }, [fetchUserData]);
 
   const signIn = async (email: string, password: string) => {
+    authActionInFlightRef.current = true;
     setLoading(true);
     try {
       await firebaseSignIn(email, password);
@@ -179,6 +210,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       await fetchUserData(userId, email);
     } finally {
+      authActionInFlightRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  const signInWithGoogle = async (options?: { loginHint?: string }) => {
+    authActionInFlightRef.current = true;
+    setLoading(true);
+    try {
+      const fbUser = await firebaseSignInWithGoogle(options);
+      if (!fbUser) {
+        return { redirected: true, needsOrganization: false, email: "", name: "" };
+      }
+      const idToken = await fbUser.getIdToken(true);
+      const email = fbUser.email || "";
+      const name = fbUser.displayName || email.split("@")[0] || "User";
+      const { userId } = await bridgeFirebaseToSupabase(idToken, {
+        email,
+        name,
+        firebaseUid: fbUser.uid,
+      });
+      const loaded = await fetchUserData(userId, email);
+      return {
+        redirected: false,
+        needsOrganization: !loaded.organization,
+        email,
+        name,
+      };
+    } finally {
+      authActionInFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -200,17 +261,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     domainType: "custom" | "public";
     allowPublicEmail?: boolean;
   }) => {
-    const { email, password, name, orgName, domain, domainType, allowPublicEmail } = params;
-    await firebaseSignUpOrSignIn(email, password, name);
-    const idToken = await getFirebaseIdToken(true);
-    if (!idToken) throw new Error("Failed to get Firebase token");
-    const fbUser = getFirebaseAuth()?.currentUser;
+    authActionInFlightRef.current = true;
+    try {
+      const { email, password, name, orgName, domain, domainType, allowPublicEmail } = params;
+      await firebaseSignUpOrSignIn(email, password, name);
+      const idToken = await getFirebaseIdToken(true);
+      if (!idToken) throw new Error("Failed to get Firebase token");
+      const fbUser = getFirebaseAuth()?.currentUser;
 
-    // Server-side registration first: RLS blocks clients from granting roles
-    await registerOrganizationViaEdge(idToken, { orgName, domain, domainType, allowPublicEmail });
+      // Server-side registration first: RLS blocks clients from granting roles
+      await registerOrganizationViaEdge(idToken, { orgName, domain, domainType, allowPublicEmail });
 
-    const { userId } = await bridgeFirebaseToSupabase(idToken, { email, name, firebaseUid: fbUser?.uid });
-    await fetchUserData(userId, email);
+      const { userId } = await bridgeFirebaseToSupabase(idToken, { email, name, firebaseUid: fbUser?.uid });
+      await fetchUserData(userId, email);
+    } finally {
+      authActionInFlightRef.current = false;
+    }
   };
 
   const registerOrganization = async (params: {
@@ -219,18 +285,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     domainType: "custom" | "public";
     allowPublicEmail?: boolean;
   }) => {
-    const idToken = await getFirebaseIdToken(true);
-    if (!idToken) throw new Error("Not signed in — sign in with Firebase first");
-    const fbUser = getFirebaseAuth()?.currentUser;
-    if (!fbUser) throw new Error("Not signed in");
+    authActionInFlightRef.current = true;
+    try {
+      const idToken = await getFirebaseIdToken(true);
+      if (!idToken) throw new Error("Not signed in — sign in with Firebase first");
+      const fbUser = getFirebaseAuth()?.currentUser;
+      if (!fbUser) throw new Error("Not signed in");
 
-    await registerOrganizationViaEdge(idToken, params);
-    const { userId } = await bridgeFirebaseToSupabase(idToken, {
-      email: fbUser.email,
-      name: fbUser.displayName,
-      firebaseUid: fbUser.uid,
-    });
-    await fetchUserData(userId, fbUser.email || "");
+      await registerOrganizationViaEdge(idToken, params);
+      const { userId } = await bridgeFirebaseToSupabase(idToken, {
+        email: fbUser.email,
+        name: fbUser.displayName,
+        firebaseUid: fbUser.uid,
+      });
+      await fetchUserData(userId, fbUser.email || "");
+    } finally {
+      authActionInFlightRef.current = false;
+    }
   };
 
   const signOut = async () => {
@@ -267,7 +338,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      user, loading, signIn, signUp, registerOrganization, registerOrganizationWithAccount, signOut,
+      user, loading, signIn, signInWithGoogle, signUp, registerOrganization, registerOrganizationWithAccount, signOut,
       isAdminOrMD, isDeptManager, isHR, isOrgAdmin,
       hasFullAccess: isAdminOrMD,
       isManager: isDeptManager,

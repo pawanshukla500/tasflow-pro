@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { uniqueRealtimeChannelName } from "@/lib/realtimeChannel";
 import { isUnknownColumnError } from "@/lib/projectBudget";
 import {
   DISCUSSION_BODY_MAX,
@@ -189,7 +190,7 @@ export function useTaskDiscussion(
 
   useEffect(() => {
     const channel = supabase
-      .channel(`task-discussion:${taskId}`)
+      .channel(uniqueRealtimeChannelName(`task-discussion:${taskId}`))
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "task_comments", filter: `task_id=eq.${taskId}` },

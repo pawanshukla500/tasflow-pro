@@ -14,10 +14,10 @@ export default {
     },
     extend: {
       fontFamily: {
-        // Body + display — Plus Jakarta Sans (UI/UX Pro Max SaaS pairing)
-        sans: ["Plus Jakarta Sans", "system-ui", "sans-serif"],
-        display: ["Plus Jakarta Sans", "system-ui", "sans-serif"],
-        mono: ["DM Mono", "ui-monospace", "monospace"],
+        // Exact Huly Platform font stack (self-hosted WOFF2 in /public/fonts)
+        sans: ['"IBM Plex Sans"', "-apple-system", "BlinkMacSystemFont", '"Segoe UI"', "Roboto", "sans-serif"],
+        display: ['"IBM Plex Sans"', "-apple-system", "BlinkMacSystemFont", '"Segoe UI"', "Roboto", "sans-serif"],
+        mono: ['"IBM Plex Mono"', "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
       fontWeight: {
         normal: "400",
@@ -25,24 +25,28 @@ export default {
         semibold: "600",
         bold: "700",
       },
+      // Exact Huly Platform typography scale (packages/theme/styles/common.scss)
+      // IBM Plex Sans is optically engineered — keep neutral tracking on UI text!
       fontSize: {
-        xs: ["0.75rem", { lineHeight: "1.5", letterSpacing: "0.01em" }],
-        sm: ["0.875rem", { lineHeight: "1.5", letterSpacing: "0" }],
-        base: ["1rem", { lineHeight: "1.625", letterSpacing: "0" }],
-        lg: ["1.125rem", { lineHeight: "1.55", letterSpacing: "-0.01em" }],
-        xl: ["1.25rem", { lineHeight: "1.4", letterSpacing: "-0.015em" }],
-        "2xl": ["1.5rem", { lineHeight: "1.3", letterSpacing: "-0.02em" }],
-        "3xl": ["1.875rem", { lineHeight: "1.2", letterSpacing: "-0.025em" }],
-        "4xl": ["2.25rem", { lineHeight: "1.15", letterSpacing: "-0.03em" }],
+        "2xs": ["0.6875rem", { lineHeight: "1rem", letterSpacing: "0.01em" }],          // 11px — font-regular-11
+        xs: ["0.75rem", { lineHeight: "1.0625rem", letterSpacing: "0em" }],            // 12px — font-regular-12
+        "nav": ["0.8125rem", { lineHeight: "1.1875rem", letterSpacing: "0em" }],       // 13px — .an-element__label
+        sm: ["0.875rem", { lineHeight: "1.25rem", letterSpacing: "0em" }],             // 14px — --body-font-size
+        base: ["0.875rem", { lineHeight: "1.375rem", letterSpacing: "0em" }],          // 14px — Huly default base
+        lg: ["1rem", { lineHeight: "1.375rem", letterSpacing: "-0.005em" }],           // 16px — heading-medium-16
+        xl: ["1.125rem", { lineHeight: "1.375rem", letterSpacing: "-0.01em" }],        // 18px — heading-ui-H2
+        "2xl": ["1.25rem", { lineHeight: "1.5rem", letterSpacing: "-0.014em" }],       // 20px — heading-medium-20
+        "3xl": ["1.5rem", { lineHeight: "1.875rem", letterSpacing: "-0.018em" }],      // 24px
+        "4xl": ["2rem", { lineHeight: "2.375rem", letterSpacing: "-0.022em" }],        // 32px
       },
       letterSpacing: {
-        tighter: "-0.03em",
-        tight: "-0.02em",
-        snug: "-0.01em",
-        normal: "0",
+        tighter: "-0.02em",
+        tight: "-0.01em",
+        snug: "-0.004em",
+        normal: "0em",
         wide: "0.04em",
-        wider: "0.08em",
-        widest: "0.14em",
+        wider: "0.07em",
+        widest: "0.1em",
       },
       colors: {
         border: "hsl(var(--border))",
@@ -86,6 +90,13 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        rail: {
+          DEFAULT: "hsl(var(--rail-background))",
+          foreground: "hsl(var(--rail-foreground))",
+          icon: "hsl(var(--rail-icon))",
+          border: "hsl(var(--rail-border))",
+          active: "hsl(var(--rail-active))",
+        },
         sidebar: {
           DEFAULT: "hsl(var(--sidebar-background))",
           foreground: "hsl(var(--sidebar-foreground))",
@@ -95,6 +106,25 @@ export default {
           "accent-foreground": "hsl(var(--sidebar-accent-foreground))",
           border: "hsl(var(--sidebar-border))",
           ring: "hsl(var(--sidebar-ring))",
+        },
+        inbox: {
+          notify: "hsl(var(--inbox-notify))",
+        },
+        auth: {
+          canvas: "hsl(var(--auth-canvas))",
+          ink: "hsl(var(--auth-ink))",
+          muted: "hsl(var(--auth-ink-muted))",
+          subtle: "hsl(var(--auth-ink-subtle))",
+          accent: "hsl(var(--auth-accent))",
+          border: "hsl(var(--auth-border))",
+        },
+        huly: {
+          p0: "var(--huly-priority-urgent)",
+          p1: "var(--huly-priority-high)",
+          p2: "var(--huly-priority-medium)",
+          p3: "var(--huly-priority-low)",
+          none: "var(--huly-priority-none)",
+          row: "var(--huly-row-bg)",
         },
         chart: {
           indigo: "hsl(var(--chart-indigo))",
@@ -129,8 +159,8 @@ export default {
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
-        "slide-in-right": "slide-in-right 0.3s ease-out",
-        "fade-in": "fade-in 0.2s ease-out",
+        "slide-in-right": "slide-in-right 0.24s cubic-bezier(0.25, 0.46, 0.45, 0.94)",
+        "fade-in": "fade-in 0.16s ease-out",
       },
     },
   },

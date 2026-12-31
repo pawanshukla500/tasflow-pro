@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { uniqueRealtimeChannelName } from "@/lib/realtimeChannel";
 import {
   fetchTasksPage,
   fetchTasksBounded,
@@ -126,7 +127,7 @@ function subscribeTasksLive(onInvalidate: () => void) {
   tasksLiveSubscribers += 1;
   if (tasksLiveSubscribers === 1) {
     tasksLiveChannel = supabase
-      .channel("tasks-live")
+      .channel(uniqueRealtimeChannelName("tasks-live"))
       .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, () => {
         tasksLiveInvalidate?.();
       })

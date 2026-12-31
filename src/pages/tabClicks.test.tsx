@@ -83,12 +83,16 @@ describe("report and calendar clicks", () => {
     expect(await screen.findByText("Stages tracked (30d)")).toBeInTheDocument();
   });
 
-  it("shows a day's tasks after that day is chosen", () => {
+  it("shows a day's tasks after switching to Month view and choosing that day", () => {
     render(
       <MemoryRouter>
         <CalendarPage />
       </MemoryRouter>,
     );
+    // Default view is Huly Time-Blocking, which already displays open tasks in the To-Do rail
+    expect(screen.getAllByText("Vendor contract review").length).toBeGreaterThan(0);
+    // Switch to Month view and click today's date cell
+    fireEvent.click(screen.getByTestId("planner-mode-month"));
     const today = todayIST();
     fireEvent.click(screen.getByRole("button", { name: new RegExp(today) }));
     expect(screen.getAllByText("Vendor contract review").length).toBeGreaterThan(0);

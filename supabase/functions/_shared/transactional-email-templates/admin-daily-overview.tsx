@@ -4,7 +4,8 @@ import { Button, Heading, Text, Section } from 'npm:@react-email/components@0.0.
 import type { TemplateEntry } from './registry.ts'
 import {
   EmailShell, h1, text, mutedText, button, APP_URL, colors,
-  StatRow, ProgressBar, InsightCard,
+  StatRow, ProgressBar, InsightCard, DateWiseBarChart, PriorityDistributionChart,
+  type DateWiseBarPoint,
 } from './_layout.tsx'
 
 interface DeptRow {
@@ -22,6 +23,8 @@ interface Props {
   totalOverdue?: number
   totalDueSoon?: number
   companyCompletionPct?: number
+  dailyTrend?: DateWiseBarPoint[]
+  priorityCounts?: { p0: number; p1: number; p2: number; p3: number }
   departments?: DeptRow[]
   needsAttention?: string[]
   ctaUrl?: string
@@ -34,6 +37,8 @@ const AdminDailyOverviewEmail = ({
   totalOverdue = 0,
   totalDueSoon = 0,
   companyCompletionPct = 0,
+  dailyTrend = [],
+  priorityCounts,
   departments = [],
   needsAttention = [],
   ctaUrl,
@@ -62,7 +67,27 @@ const AdminDailyOverviewEmail = ({
       <InsightCard
         title="Needs attention"
         tone="danger"
-        body={`${needsAttention.join(' · ')} — elevated overdue count today.`}
+        body={`${needsAttention.join(', ')} show elevated overdue counts today.`}
+      />
+    )}
+
+    {dailyTrend.length > 0 && (
+      <DateWiseBarChart
+        title="Date-wise team throughput (last 7 days)"
+        subtitle="Org-wide tasks created vs completed per day"
+        days={dailyTrend}
+        primaryLabel="Created"
+        secondaryLabel="Completed"
+      />
+    )}
+
+    {priorityCounts && (
+      <PriorityDistributionChart
+        title="Open team workload by priority (P0 to P3)"
+        p0={priorityCounts.p0}
+        p1={priorityCounts.p1}
+        p2={priorityCounts.p2}
+        p3={priorityCounts.p3}
       />
     )}
 

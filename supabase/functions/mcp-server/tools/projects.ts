@@ -4,19 +4,91 @@ export const projectTools: McpTool[] = [
   {
     name: "list_projects",
     description:
-      "List workspace projects (AppFlowy-style spaces). Active projects by default; pass include_archived to include archived ones.",
+      "List workspace projects segregated by P0/P1/P2/P3 priority tier. Active projects by default; optional priority_tier filter or include_archived.",
     inputSchema: objectSchema({
+      priority_tier: {
+        type: "string",
+        enum: ["P0", "P1", "P2", "P3"],
+        description: "Filter projects by priority tier (P0 Critical, P1 High, P2 Standard, P3 Low).",
+      },
       include_archived: { type: "boolean", description: "Include archived projects (default false)." },
     }),
     handler: async ({ client }, args) => {
       let q = client
         .from("projects")
-        .select("id, name, description, icon, color, status, default_view, department_id, created_at")
+        .select("*")
         .order("created_at", { ascending: false });
       if (!args.include_archived) q = q.eq("status", "active");
+      if (args.priority_tier && ["P0", "P1", "P2", "P3"].includes(String(args.priority_tier))) {
+        q = q.eq("priority_tier", String(args.priority_tier));
+      }
       const { data, error } = await q;
-      if (error) throw new Error(error.message);
+      if (error) {
+        // Fallback if priority_tier column isn't migrated yet
+        if (/priority_tier|42703/i.test(error.message)) {
+          let fb = client.from("projects").select("*").order("created_at", { ascending: false });
+          if (!args.include_archived) fb = fb.eq("status", "active");
+          const res = await fb;
+          if (res.error) throw new Error(res.error.message);
+          return res.data || [];
+        }
+        throw new Error(error.message);
+      }
       return data || [];
+    },
+  },
+  {
+    name: "get_project_overview",
+    description:
+      "Get a Huly-style project overview: project tier/health, Working Now tasks (in_progress & in_review), Blocked tasks, P0–P3 issue breakdown, and workstream sections.",
+    inputSchema: objectSchema({ project_id: { type: "string" } }, ["project_id"]),
+    handler: async ({ client }, args) => {
+      const id = String(args.project_id);
+      const { data: project, error } = await client.from("projects").select("*").eq("id", id).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!project) throw new Error("Project not found or not accessible");
+
+      const [tasksRes, sectionsRes, wfRes] = await Promise.all([
+        client
+          .from("tasks")
+          .select("id, title, status, priority, due_date, section_id")
+          .eq("project_id", id)
+          .limit(300),
+        client
+          .from("project_sections")
+          .select("id, title, sort_order")
+          .eq("project_id", id)
+          .order("sort_order", { ascending: true }),
+        client.from("workflows").select("id, title, status, current_stage_position").eq("project_id", id),
+      ]);
+      if (tasksRes.error) throw new Error(tasksRes.error.message);
+      const tasks = tasksRes.data || [];
+      const workingNow = tasks.filter((t) =>
+        ["in_progress", "pending_review", "in_review"].includes(String(t.status)),
+      );
+      const blocked = tasks.filter((t) => String(t.status) === "blocked");
+      const doneCount = tasks.filter((t) => String(t.status) === "done").length;
+      const byPriority = {
+        P0: tasks.filter((t) => ["urgent", "critical"].includes(String(t.priority))).length,
+        P1: tasks.filter((t) => String(t.priority) === "high").length,
+        P2: tasks.filter((t) => String(t.priority) === "medium").length,
+        P3: tasks.filter((t) => String(t.priority) === "low").length,
+      };
+      return {
+        project,
+        summary: {
+          total_tasks: tasks.length,
+          done_tasks: doneCount,
+          open_tasks: tasks.length - doneCount,
+          working_now_count: workingNow.length,
+          blocked_count: blocked.length,
+          priority_breakdown: byPriority,
+        },
+        working_now: workingNow,
+        blocked,
+        sections: sectionsRes.data || [],
+        workflows: wfRes.data || [],
+      };
     },
   },
   {

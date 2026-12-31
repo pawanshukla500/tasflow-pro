@@ -42,10 +42,10 @@ describe("isProjectDetailPath", () => {
 });
 
 describe("remapRetiredInboxPath", () => {
-  it("sends Inbox bookmarks to Projects", () => {
-    expect(remapRetiredInboxPath("/inbox")).toBe("/projects");
-    expect(remapRetiredInboxPath("/inbox/abc")).toBe("/projects");
-    expect(remapRetiredInboxPath("/inbox?tab=chat")).toBe("/projects");
+  it("preserves Inbox paths now that Inbox is a first-class workspace route", () => {
+    expect(remapRetiredInboxPath("/inbox")).toBe("/inbox");
+    expect(remapRetiredInboxPath("/inbox/abc")).toBe("/inbox/abc");
+    expect(remapRetiredInboxPath("/inbox?tab=chat")).toBe("/inbox?tab=chat");
   });
 
   it("leaves other paths unchanged", () => {
