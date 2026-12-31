@@ -82,19 +82,35 @@ export function nextAvailableHour(
   assigneeId: string | null,
   date: string,
   preferredStart = 10,
+  duration = 1,
 ): number {
   const daySlots = slots.filter(
     (s) => s.date === date && (assigneeId === null || s.assigneeId === assigneeId),
   );
-  const isBusy = (h: number) =>
-    daySlots.some((s) => h >= s.startHour && h < s.startHour + s.durationHours);
+  // Check full interval overlap [h, h + duration) vs [s.startHour, s.startHour + s.durationHours)
+  const overlaps = (h: number) =>
+    daySlots.some((s) => {
+      const sDuration = Number.isFinite(s.durationHours) && s.durationHours > 0 ? s.durationHours : 1;
+      return h < s.startHour + sDuration && h + duration > s.startHour;
+    });
+
+  // First try integer hours starting from preferredStart, then earlier hours
   for (let h = preferredStart; h <= 17; h++) {
-    if (!isBusy(h)) return h;
+    if (!overlaps(h)) return h;
   }
   for (let h = 9; h < preferredStart; h++) {
-    if (!isBusy(h)) return h;
+    if (!overlaps(h)) return h;
   }
-  return preferredStart;
+  // Then try half-hour increments if fractional slots (e.g. 10.5) occupied every whole hour
+  for (let h = 9; h <= 17.5; h += 0.5) {
+    if (!overlaps(h)) return h;
+  }
+  // Fall back to the earliest end time within working bounds (or preferredStart)
+  const latestEnd = daySlots.reduce(
+    (max, s) => Math.max(max, s.startHour + (s.durationHours || 1)),
+    preferredStart,
+  );
+  return Math.min(18, latestEnd);
 }
 
 export function cycleSlotDuration(current: number): number {

@@ -63,22 +63,8 @@ Deno.serve(async (req) => {
       ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
       : null;
 
-    const { error: upsertErr } = await admin.from("user_google_connections").upsert({
-      user_id: stateRow.user_id,
-      organization_id: stateRow.organization_id,
-      google_email: normalizedEmail,
-      google_sub: googleUser.sub ?? null,
-      scope: grantedScope,
-      access_token_ciphertext: accessCiphertext,
-      refresh_token_ciphertext: refreshCiphertext,
-      expires_at: expiresAt,
-      calendar_sync_enabled: true,
-      // Always reflect the freshly granted OAuth scope so a calendar-only reconnect clears stale Gmail state.
-      gmail_tasks_enabled: gmailGranted,
-    }, { onConflict: "user_id" });
-    if (upsertErr) throw upsertErr;
-
-    // Also register/refresh the email inbox account when Gmail scope was granted
+    // Synchronize the user_email_accounts state FIRST so user_google_connections.gmail_tasks_enabled
+    // is never persisted as true if inbox account registration fails.
     let gmailAccountConnected = false;
     if (gmailGranted) {
       const { error: emailAccountErr } = await admin.from("user_email_accounts").upsert({
@@ -132,6 +118,21 @@ Deno.serve(async (req) => {
         throw new Error(`Failed to clear stale Gmail inbox account: ${disableErr.message}`);
       }
     }
+
+    const { error: upsertErr } = await admin.from("user_google_connections").upsert({
+      user_id: stateRow.user_id,
+      organization_id: stateRow.organization_id,
+      google_email: normalizedEmail,
+      google_sub: googleUser.sub ?? null,
+      scope: grantedScope,
+      access_token_ciphertext: accessCiphertext,
+      refresh_token_ciphertext: refreshCiphertext,
+      expires_at: expiresAt,
+      calendar_sync_enabled: true,
+      // Reflects freshly verified Gmail inbox setup so connection & inbox state stay atomic.
+      gmail_tasks_enabled: gmailAccountConnected,
+    }, { onConflict: "user_id" });
+    if (upsertErr) throw upsertErr;
 
     const target = normalizeAppRedirect(
       stateRow.redirect_to,

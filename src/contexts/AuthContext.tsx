@@ -176,9 +176,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let bootSettled = false;
 
     // Failsafe remains armed until auth initialization + bridging finishes (or times out),
-    // preventing indefinite loading if getIdToken or bridgeFirebaseToSupabase stalls.
+    // preventing indefinite loading while never interrupting an active explicit sign-in flow.
     const bootTimer = window.setTimeout(() => {
-      if (!bootSettled && active) {
+      if (!bootSettled && active && !authActionInFlightRef.current) {
         bootSettled = true;
         console.warn("Auth initialization timed out; falling back to signed-out state.");
         setLoading(false);
@@ -214,8 +214,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       // Avoid double-bridging when an explicit signIn / signInWithGoogle / signUp / register flow is running,
-      // but store fbUser so it can be replayed if the explicit flow fails after Firebase auth succeeds.
+      // clear bootTimer so it cannot end loading mid-auth, and store fbUser for replay if the explicit flow fails.
       if (authActionInFlightRef.current) {
+        finishBoot();
         deferredFbUserRef.current = fbUser;
         return;
       }

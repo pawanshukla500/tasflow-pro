@@ -14,6 +14,32 @@ function encodeBase64UrlUtf8(str: string): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+function encodeBase64Utf8(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+const SAFE_EMAIL_RE = /^[^\s\r\n\0<>@]+@[^\s\r\n\0<>@]+\.[^\s\r\n\0<>@]+$/;
+
+function sanitizeHeaderEmail(value: unknown, label: string): string {
+  const cleaned = String(value ?? "").replace(/[\r\n\0]/g, "").trim();
+  if (!SAFE_EMAIL_RE.test(cleaned)) {
+    throw new Error(`Invalid ${label} email address`);
+  }
+  return cleaned;
+}
+
+function encodeMimeSubject(raw: string): string {
+  const singleLine = raw.replace(/[\r\n\0]+/g, " ").trim().slice(0, 900);
+  // RFC 2047 UTF-8 Base64 encoding whenever non-ASCII characters appear
+  if (/[^\x20-\x7E]/.test(singleLine)) {
+    return `=?UTF-8?B?${encodeBase64Utf8(singleLine)}?=`;
+  }
+  return singleLine;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
@@ -71,14 +97,17 @@ Deno.serve(async (req) => {
         .eq("id", account.id);
     }
 
-    const subject = original.subject.toLowerCase().startsWith("re:")
-      ? original.subject
-      : `Re: ${original.subject}`;
+    const rawSubject = String(original.subject || "(No subject)").replace(/[\r\n\0]+/g, " ").trim();
+    const subject = rawSubject.toLowerCase().startsWith("re:")
+      ? rawSubject
+      : `Re: ${rawSubject}`;
+    const fromHeader = sanitizeHeaderEmail(account.email_address, "sender");
+    const toHeader = sanitizeHeaderEmail(original.sender_email, "recipient");
 
     const rawMime = [
-      `From: ${account.email_address}`,
-      `To: ${original.sender_email}`,
-      `Subject: ${subject}`,
+      `From: ${fromHeader}`,
+      `To: ${toHeader}`,
+      `Subject: ${encodeMimeSubject(subject)}`,
       'Content-Type: text/plain; charset="UTF-8"',
       "MIME-Version: 1.0",
       "",

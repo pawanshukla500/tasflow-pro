@@ -344,7 +344,7 @@ const InboxPage = () => {
               {headerTitle}
             </h1>
             {unreadInView > 0 && (
-              <span className="rounded-full bg-inbox-notify/15 text-inbox-notify px-1.5 py-0.5 text-[10px] font-mono-num font-semibold">
+              <span className="rounded-full border border-inbox-notify/45 bg-inbox-notify/12 text-foreground px-1.5 py-0.5 text-[10px] font-mono-num font-semibold">
                 {unreadInView}
               </span>
             )}

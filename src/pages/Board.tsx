@@ -561,7 +561,7 @@ const Board = () => {
                         {task.requires_review && (
                           <Badge
                             variant="outline"
-                            className="text-[10px] h-4 px-1.5 font-normal border-warning/40 text-warning bg-warning/5"
+                            className="text-[10px] h-4 px-1.5 font-normal border-warning/40 text-warning-ink bg-warning/10"
                           >
                             Review
                           </Badge>
@@ -592,6 +592,17 @@ const Board = () => {
                               {getInitials(a.name)}
                             </span>
                           ))}
+                          {task.assignees.length > 3 && (
+                            <span
+                              title={task.assignees
+                                .slice(3)
+                                .map((a) => a.name)
+                                .join(", ")}
+                              className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1 text-[9px] font-mono-num font-semibold text-muted-foreground"
+                            >
+                              +{task.assignees.length - 3}
+                            </span>
+                          )}
                           {task.assignees.length === 0 && (
                             <span className="text-[10px] text-muted-foreground">Unassigned</span>
                           )}

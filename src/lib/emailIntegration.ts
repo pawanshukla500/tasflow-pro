@@ -389,7 +389,7 @@ export async function connectImapAccount(
     });
     return { account: res.account, backendMode: "supabase" };
   } catch (err) {
-    if (!isMissingEmailSchemaError(err) && !String(err).includes("Failed to send a request")) {
+    if (!isMissingEmailSchemaError(err)) {
       throw err;
     }
     const now = new Date().toISOString();
@@ -480,7 +480,7 @@ export async function syncEmailAccounts(
     });
     return { ...res, backendMode: "supabase" };
   } catch (err) {
-    if (!isMissingEmailSchemaError(err) && !String(err).includes("Failed to send a request")) {
+    if (!isMissingEmailSchemaError(err)) {
       throw err;
     }
     const now = new Date().toISOString();

@@ -408,20 +408,26 @@ const SettingsPage = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label>Full Name</Label>
-                <Input value={name} onChange={(e) => setName(e.target.value)} />
+                <Label htmlFor="settings-full-name">Full Name</Label>
+                <Input id="settings-full-name" value={name} onChange={(e) => setName(e.target.value)} />
               </div>
               <div className="space-y-1.5">
-                <Label>Position</Label>
-                <Input value={position} onChange={(e) => setPosition(e.target.value)} />
+                <Label htmlFor="settings-position">Position</Label>
+                <Input id="settings-position" value={position} onChange={(e) => setPosition(e.target.value)} />
               </div>
               <div className="space-y-1.5">
-                <Label>Email</Label>
-                <Input value={user?.email || ""} disabled className="opacity-60 font-mono text-xs" />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Mobile No.</Label>
+                <Label htmlFor="settings-email">Email</Label>
                 <Input
+                  id="settings-email"
+                  value={user?.email || ""}
+                  disabled
+                  className="opacity-60 font-mono text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-mobile-no">Mobile No.</Label>
+                <Input
+                  id="settings-mobile-no"
                   value={mobileNo}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -433,8 +439,9 @@ const SettingsPage = () => {
                 <p className="text-xs text-muted-foreground">WhatsApp task alerts are sent to this number.</p>
               </div>
               <div className="space-y-1.5">
-                <Label>Role</Label>
+                <Label htmlFor="settings-role">Role</Label>
                 <Input
+                  id="settings-role"
                   value={user?.roles[0]?.replace(/_/g, " ") || "Employee"}
                   disabled
                   className="opacity-60 capitalize"
@@ -453,8 +460,9 @@ const SettingsPage = () => {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl">
                 <div className="space-y-1.5">
-                  <Label>Current password</Label>
+                  <Label htmlFor="settings-current-password">Current password</Label>
                   <Input
+                    id="settings-current-password"
                     type={showPasswords ? "text" : "password"}
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
@@ -463,8 +471,9 @@ const SettingsPage = () => {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>New password</Label>
+                  <Label htmlFor="settings-new-password">New password</Label>
                   <Input
+                    id="settings-new-password"
                     type={showPasswords ? "text" : "password"}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
@@ -473,8 +482,9 @@ const SettingsPage = () => {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Confirm new password</Label>
+                  <Label htmlFor="settings-confirm-password">Confirm new password</Label>
                   <Input
+                    id="settings-confirm-password"
                     type={showPasswords ? "text" : "password"}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}

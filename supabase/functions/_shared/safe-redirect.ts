@@ -21,10 +21,24 @@ export function normalizeAppRedirect(
     return `${base}${raw}`;
   }
 
-  const allowedOrigins = new Set<string>([
-    "http://localhost:8080",
-    "http://127.0.0.1:8080",
-  ]);
+  const allowedOrigins = new Set<string>();
+  let isLocalAppUrl = !base;
+  try {
+    if (base) {
+      const parsedBase = new URL(base);
+      allowedOrigins.add(parsedBase.origin);
+      isLocalAppUrl =
+        parsedBase.hostname === "localhost" || parsedBase.hostname === "127.0.0.1";
+    }
+  } catch {
+    /* ignore malformed APP_URL */
+  }
+  // Only permit loopback origins implicitly when running against a local APP_URL;
+  // production deployments must opt in via ALLOWED_REDIRECT_ORIGINS.
+  if (isLocalAppUrl) {
+    allowedOrigins.add("http://localhost:8080");
+    allowedOrigins.add("http://127.0.0.1:8080");
+  }
   for (const rawOrigin of extraAllowedOrigins) {
     const trimmed = rawOrigin.trim();
     if (!trimmed) continue;
@@ -36,11 +50,6 @@ export function normalizeAppRedirect(
     } catch {
       /* ignore malformed origin entry */
     }
-  }
-  try {
-    if (base) allowedOrigins.add(new URL(base).origin);
-  } catch {
-    /* ignore malformed APP_URL */
   }
 
   try {

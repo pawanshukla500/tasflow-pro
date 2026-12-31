@@ -185,40 +185,100 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
 
   const markEmailRead = useCallback(
     async (emailId: string, isRead: boolean) => {
-      setEmails((prev) => prev.map((e) => (e.id === emailId ? { ...e, is_read: isRead } : e)));
-      await updateInboxEmailFlags(emailId, { is_read: isRead }, backendMode);
+      let previous: boolean | undefined;
+      setEmails((prev) =>
+        prev.map((e) => {
+          if (e.id !== emailId) return e;
+          previous = e.is_read;
+          return { ...e, is_read: isRead };
+        }),
+      );
+      try {
+        await updateInboxEmailFlags(emailId, { is_read: isRead }, backendMode);
+      } catch (err) {
+        if (previous !== undefined) {
+          setEmails((prev) =>
+            prev.map((e) => (e.id === emailId ? { ...e, is_read: previous! } : e)),
+          );
+        }
+        throw err;
+      }
     },
     [backendMode],
   );
 
   const toggleEmailStar = useCallback(
     async (emailId: string, isStarred: boolean) => {
-      setEmails((prev) => prev.map((e) => (e.id === emailId ? { ...e, is_starred: isStarred } : e)));
-      await updateInboxEmailFlags(emailId, { is_starred: isStarred }, backendMode);
+      let previous: boolean | undefined;
+      setEmails((prev) =>
+        prev.map((e) => {
+          if (e.id !== emailId) return e;
+          previous = e.is_starred;
+          return { ...e, is_starred: isStarred };
+        }),
+      );
+      try {
+        await updateInboxEmailFlags(emailId, { is_starred: isStarred }, backendMode);
+      } catch (err) {
+        if (previous !== undefined) {
+          setEmails((prev) =>
+            prev.map((e) => (e.id === emailId ? { ...e, is_starred: previous! } : e)),
+          );
+        }
+        throw err;
+      }
     },
     [backendMode],
   );
 
   const archiveEmail = useCallback(
     async (emailId: string, isArchived: boolean) => {
+      let prevState: { is_archived: boolean; is_read: boolean } | undefined;
       setEmails((prev) =>
-        prev.map((e) =>
-          e.id === emailId ? { ...e, is_archived: isArchived, is_read: isArchived ? true : e.is_read } : e,
-        ),
+        prev.map((e) => {
+          if (e.id !== emailId) return e;
+          prevState = { is_archived: e.is_archived, is_read: e.is_read };
+          return { ...e, is_archived: isArchived, is_read: isArchived ? true : e.is_read };
+        }),
       );
-      await updateInboxEmailFlags(
-        emailId,
-        { is_archived: isArchived, ...(isArchived ? { is_read: true } : {}) },
-        backendMode,
-      );
+      try {
+        await updateInboxEmailFlags(
+          emailId,
+          { is_archived: isArchived, ...(isArchived ? { is_read: true } : {}) },
+          backendMode,
+        );
+      } catch (err) {
+        if (prevState) {
+          setEmails((prev) =>
+            prev.map((e) => (e.id === emailId ? { ...e, ...prevState! } : e)),
+          );
+        }
+        throw err;
+      }
     },
     [backendMode],
   );
 
   const linkEmailToTask = useCallback(
     async (emailId: string, taskId: string | null) => {
-      setEmails((prev) => prev.map((e) => (e.id === emailId ? { ...e, linked_task_id: taskId } : e)));
-      await updateInboxEmailFlags(emailId, { linked_task_id: taskId }, backendMode);
+      let previous: string | null | undefined;
+      setEmails((prev) =>
+        prev.map((e) => {
+          if (e.id !== emailId) return e;
+          previous = e.linked_task_id;
+          return { ...e, linked_task_id: taskId };
+        }),
+      );
+      try {
+        await updateInboxEmailFlags(emailId, { linked_task_id: taskId }, backendMode);
+      } catch (err) {
+        if (previous !== undefined) {
+          setEmails((prev) =>
+            prev.map((e) => (e.id === emailId ? { ...e, linked_task_id: previous! } : e)),
+          );
+        }
+        throw err;
+      }
     },
     [backendMode],
   );
