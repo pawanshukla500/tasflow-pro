@@ -6,6 +6,11 @@ import {
   refreshAccessToken,
   requireUser,
 } from "../_shared/google-oauth.ts";
+import {
+  assertSafePublicHost,
+  quoteImapString,
+  withTimeout,
+} from "../_shared/imap-net.ts";
 
 interface GmailHeader {
   name?: string;
@@ -247,19 +252,36 @@ async function syncImapAccount(
   const password = await decryptToken(account.credentials_ciphertext as string | null);
   if (!host || !password) throw new Error("IMAP credentials missing — reconnect account");
 
-  const conn = await Deno.connectTls({ hostname: host, port });
+  const safeHost = await assertSafePublicHost(host);
+  const quotedEmail = quoteImapString(email, "Email");
+  const quotedPassword = quoteImapString(password, "Password");
+
+  const conn = await withTimeout(
+    Deno.connectTls({ hostname: safeHost, port }),
+    8_000,
+    `Timed out connecting to IMAP server ${safeHost}:${port}`,
+  );
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: false });
   let tagSeq = 1;
 
   const sendCommand = async (cmd: string): Promise<string> => {
     const tag = `A${tagSeq++}`;
-    await conn.write(encoder.encode(`${tag} ${cmd}\r\n`));
+    await withTimeout(
+      conn.write(encoder.encode(`${tag} ${cmd}\r\n`)),
+      8_000,
+      "Timed out writing IMAP command",
+    );
     const buf = new Uint8Array(16384);
     let full = "";
     const deadline = Date.now() + 12_000;
     while (Date.now() < deadline) {
-      const n = await conn.read(buf);
+      const remaining = Math.max(100, deadline - Date.now());
+      const n = await withTimeout(
+        conn.read(buf),
+        remaining,
+        `Timed out waiting for IMAP response (${cmd.split(" ")[0]})`,
+      );
       if (n === null) break;
       full += decoder.decode(buf.subarray(0, n));
       if (full.includes(`${tag} OK`) || full.includes(`${tag} NO`) || full.includes(`${tag} BAD`)) {
@@ -273,12 +295,11 @@ async function syncImapAccount(
   };
 
   try {
-    // Drain initial server greeting
+    // Drain initial server greeting with bounded timeout
     const greetBuf = new Uint8Array(4096);
-    await conn.read(greetBuf);
+    await withTimeout(conn.read(greetBuf), 8_000, "Timed out waiting for IMAP greeting");
 
-    const esc = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    await sendCommand(`LOGIN "${esc(email)}" "${esc(password)}"`);
+    await sendCommand(`LOGIN ${quotedEmail} ${quotedPassword}`);
     await sendCommand("SELECT INBOX");
 
     const lastUid = Number(account.sync_cursor || 0);

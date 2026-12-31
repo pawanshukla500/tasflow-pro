@@ -100,6 +100,22 @@ Deno.serve(async (req) => {
         throw new Error(`Gmail inbox account setup failed: ${emailAccountErr.message}`);
       }
       gmailAccountConnected = true;
+    } else {
+      // Calendar-only reconnect: disable any previously connected Gmail OAuth inbox account so email-sync stops.
+      const { error: disableErr } = await admin
+        .from("user_email_accounts")
+        .update({
+          status: "disconnected",
+          sync_enabled: false,
+          scope: grantedScope,
+          last_error: "Gmail scope not granted on latest Google reconnect",
+        })
+        .eq("user_id", stateRow.user_id)
+        .eq("provider", "gmail_oauth");
+      if (disableErr) {
+        console.error("Failed to disable stale Gmail inbox account:", disableErr);
+        throw new Error(`Failed to clear stale Gmail inbox account: ${disableErr.message}`);
+      }
     }
 
     const target = normalizeAppRedirect(

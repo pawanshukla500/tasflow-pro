@@ -24,8 +24,19 @@ export function normalizeAppRedirect(
   const allowedOrigins = new Set<string>([
     "http://localhost:8080",
     "http://127.0.0.1:8080",
-    ...extraAllowedOrigins.map((o) => o.trim().replace(/\/$/, "")).filter(Boolean),
   ]);
+  for (const rawOrigin of extraAllowedOrigins) {
+    const trimmed = rawOrigin.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        allowedOrigins.add(parsed.origin);
+      }
+    } catch {
+      /* ignore malformed origin entry */
+    }
+  }
   try {
     if (base) allowedOrigins.add(new URL(base).origin);
   } catch {

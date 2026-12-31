@@ -217,7 +217,7 @@ Deno.serve(async (req) => {
     // Require a dynamically registered OAuth client and exact redirect_uri match (RFC 6749 / OAuth 2.1).
     const { data: registered, error: regErr } = await admin
       .from("mcp_oauth_clients")
-      .select("client_name, provider_hint, redirect_uris")
+      .select("client_name, provider_hint, redirect_uris, scope")
       .eq("client_id", clientId)
       .maybeSingle();
 
@@ -237,6 +237,32 @@ Deno.serve(async (req) => {
         400,
       );
     }
+
+    // Validate requested scope against both DEFAULT_SCOPES and the client's registered scopes.
+    const registeredScopes = new Set(
+      String(registered.scope || DEFAULT_SCOPES.join(" "))
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter((s) => DEFAULT_SCOPES.includes(s)),
+    );
+    const requestedScopes = scope
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const invalidScopes = requestedScopes.filter((s) => !registeredScopes.has(s));
+    if (requestedScopes.length === 0 || invalidScopes.length > 0) {
+      return json(
+        {
+          error: "invalid_scope",
+          error_description:
+            invalidScopes.length > 0
+              ? `Unsupported or unauthorized scope(s): ${invalidScopes.join(", ")}`
+              : "At least one valid OAuth scope is required.",
+        },
+        400,
+      );
+    }
+    const validatedScope = Array.from(new Set(requestedScopes)).join(" ");
 
     const clientName = registered.client_name || String(body.client_name || clientId).slice(0, 100);
     const providerHint = registered.provider_hint || detectProviderHint(clientName, [redirectUri]);
@@ -259,7 +285,7 @@ Deno.serve(async (req) => {
       user_id: userData.user.id,
       organization_id: profile?.organization_id ?? null,
       redirect_uri: redirectUri,
-      scope,
+      scope: validatedScope,
       code_challenge: codeChallenge,
       code_challenge_method: "S256",
       expires_at: expiresAt,
@@ -386,7 +412,7 @@ Deno.serve(async (req) => {
       const expiresIn = 86400;
       const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
 
-      const { error: updErr } = await admin
+      const { data: rotatedRows, error: updErr } = await admin
         .from("mcp_oauth_tokens")
         .update({
           access_token_hash: await hashToken(newAccessToken),
@@ -395,9 +421,18 @@ Deno.serve(async (req) => {
           expires_at: expiresAt,
           last_used_at: new Date().toISOString(),
         })
-        .eq("id", existing.id);
+        .eq("id", existing.id)
+        .eq("refresh_token_hash", refreshHash)
+        .is("revoked_at", null)
+        .select("id");
 
       if (updErr) return json({ error: "server_error", error_description: updErr.message }, 500);
+      if (!rotatedRows || rotatedRows.length !== 1) {
+        return json(
+          { error: "invalid_grant", error_description: "Refresh token was already used or revoked." },
+          400,
+        );
+      }
 
       return json({
         access_token: newAccessToken,

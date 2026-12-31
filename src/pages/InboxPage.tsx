@@ -411,6 +411,7 @@ const InboxPage = () => {
           <div className="relative">
             <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
+              aria-label="Filter inbox messages"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter subject, sender, content…"
@@ -453,11 +454,12 @@ const InboxPage = () => {
             <button
               type="button"
               data-testid="inbox-unread-toggle"
+              aria-pressed={inboxFilter.unreadOnly}
               onClick={() => setInboxFilter({ unreadOnly: !inboxFilter.unreadOnly })}
               className={cn(
                 "ml-auto px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer border",
                 inboxFilter.unreadOnly
-                  ? "bg-inbox-notify/15 text-inbox-notify border-inbox-notify/30 font-semibold"
+                  ? "bg-inbox-notify/12 text-foreground border-inbox-notify/50 font-semibold"
                   : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
@@ -532,7 +534,7 @@ const InboxPage = () => {
                     <button
                       type="button"
                       onClick={() => handleSelectItem(item)}
-                      className="w-full text-left px-3.5 py-3 pr-9 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+                      className="w-full text-left px-3.5 py-3 pr-11 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
                     >
                       <div className="flex items-start gap-2.5">
                         <div className="relative mt-0.5 shrink-0">
@@ -601,7 +603,7 @@ const InboxPage = () => {
                       </div>
                     </button>
 
-                    {/* Sibling 1-click done control (never nested inside a button role) */}
+                    {/* Sibling 1-click done control (24x24px hit target, never nested inside a button role) */}
                     <button
                       type="button"
                       data-testid={`inbox-done-${email.id}`}
@@ -614,13 +616,13 @@ const InboxPage = () => {
                         toast.success(email.is_archived ? "Restored to Inbox" : "Marked done");
                       }}
                       className={cn(
-                        "absolute right-3 top-3.5 h-4 w-4 rounded-full border flex items-center justify-center transition-colors cursor-pointer",
+                        "absolute right-2.5 top-2.5 h-6 w-6 rounded-full border flex items-center justify-center transition-colors cursor-pointer",
                         email.is_archived
                           ? "border-success bg-success/15 text-success"
                           : "border-border/90 text-transparent hover:border-success hover:text-success hover:bg-success/10",
                       )}
                     >
-                      <Check className="h-2.5 w-2.5" />
+                      <Check className="h-3 w-3" />
                     </button>
 
                     {/* Hover quick actions (sibling controls: star/archive) */}
@@ -685,7 +687,7 @@ const InboxPage = () => {
                     onClick={() => handleSelectItem(item)}
                     className={cn(
                       "w-full text-left px-3.5 py-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50",
-                      !item.isRead && "pr-9",
+                      !item.isRead && "pr-11",
                     )}
                   >
                     <div className="flex items-start gap-2.5">
@@ -729,9 +731,9 @@ const InboxPage = () => {
                         e.stopPropagation();
                         void markNotificationRead(n.id);
                       }}
-                      className="absolute right-3 top-3.5 h-4 w-4 rounded-full border border-border/90 text-transparent hover:border-success hover:text-success hover:bg-success/10 flex items-center justify-center transition-colors cursor-pointer"
+                      className="absolute right-2.5 top-2.5 h-6 w-6 rounded-full border border-border/90 text-transparent hover:border-success hover:text-success hover:bg-success/10 flex items-center justify-center transition-colors cursor-pointer"
                     >
-                      <Check className="h-2.5 w-2.5" />
+                      <Check className="h-3 w-3" />
                     </button>
                   )}
                 </div>

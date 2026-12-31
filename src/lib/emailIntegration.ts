@@ -157,8 +157,7 @@ export function isMissingEmailSchemaError(error: unknown): boolean {
   return (
     e.code === "42P01" ||
     e.code === "PGRST205" ||
-    e.code === "PGRST116" ||
-    /does not exist|schema cache|Could not find the table|404|not found/i.test(msg)
+    /relation ["']?[\w.]+["']? does not exist|Could not find the table|schema cache/i.test(msg)
   );
 }
 

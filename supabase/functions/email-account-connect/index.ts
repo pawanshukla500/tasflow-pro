@@ -5,26 +5,36 @@ import {
   json,
   requireUser,
 } from "../_shared/google-oauth.ts";
+import {
+  assertSafePublicHost,
+  quoteImapString,
+  withTimeout,
+} from "../_shared/imap-net.ts";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function isBlockedHost(host: string): boolean {
-  const h = host.trim().toLowerCase();
-  if (!h || h === "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return true;
-  if (/^(127\.|10\.|169\.254\.|192\.168\.|0\.)/.test(h)) return true;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(h)) return true;
-  if (h === "::1" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:")) return true;
-  return false;
-}
+const IMAP_CONNECT_TIMEOUT_MS = 8_000;
+const IMAP_READ_TIMEOUT_MS = 8_000;
 
 async function testImapLogin(host: string, port: number, email: string, password: string): Promise<void> {
-  const conn = await Deno.connectTls({ hostname: host, port });
+  const safeHost = await assertSafePublicHost(host);
+  const quotedEmail = quoteImapString(email, "Email");
+  const quotedPassword = quoteImapString(password, "Password");
+
+  const conn = await withTimeout(
+    Deno.connectTls({ hostname: safeHost, port }),
+    IMAP_CONNECT_TIMEOUT_MS,
+    `Timed out connecting to IMAP server ${safeHost}:${port}`,
+  );
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const buf = new Uint8Array(4096);
 
   const readChunk = async () => {
-    const n = await conn.read(buf);
+    const n = await withTimeout(
+      conn.read(buf),
+      IMAP_READ_TIMEOUT_MS,
+      "Timed out waiting for IMAP server response",
+    );
     if (n === null) return "";
     return decoder.decode(buf.subarray(0, n));
   };
@@ -32,14 +42,19 @@ async function testImapLogin(host: string, port: number, email: string, password
   try {
     const greeting = await readChunk();
     if (!greeting.includes("OK")) {
-      throw new Error(`IMAP server ${host} did not return OK greeting`);
+      throw new Error(`IMAP server ${safeHost} did not return OK greeting`);
     }
-    const esc = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    await conn.write(encoder.encode(`A1 LOGIN "${esc(email)}" "${esc(password)}"\r\n`));
+    await withTimeout(
+      conn.write(encoder.encode(`A1 LOGIN ${quotedEmail} ${quotedPassword}\r\n`)),
+      IMAP_READ_TIMEOUT_MS,
+      "Timed out sending IMAP credentials",
+    );
 
     let response = "";
     for (let i = 0; i < 6; i++) {
-      response += await readChunk();
+      const chunk = await readChunk();
+      if (!chunk) break;
+      response += chunk;
       if (response.includes("A1 OK")) break;
       if (response.includes("A1 NO") || response.includes("A1 BAD")) {
         throw new Error("IMAP authentication rejected — check your email and app password");
@@ -125,13 +140,17 @@ Deno.serve(async (req) => {
 
     if (!EMAIL_RE.test(email)) return json({ error: "Enter a valid email address" }, 400);
     if (!password) return json({ error: "App password or IMAP password is required" }, 400);
-    if (!imapHost || isBlockedHost(imapHost)) return json({ error: "Enter a valid public IMAP server host" }, 400);
+    if (/[\r\n\0]/.test(password)) {
+      return json({ error: "Password contains unsupported control characters" }, 400);
+    }
+    const validatedImapHost = await assertSafePublicHost(imapHost);
+    const validatedSmtpHost = smtpHost ? await assertSafePublicHost(smtpHost) : null;
     if (!Number.isInteger(imapPort) || imapPort < 1 || imapPort > 65535) {
       return json({ error: "Invalid IMAP port" }, 400);
     }
 
     if (verifyConnection) {
-      await testImapLogin(imapHost, imapPort, email, password);
+      await testImapLogin(validatedImapHost, imapPort, email, password);
     }
 
     const { data: profile } = await admin
@@ -152,10 +171,10 @@ Deno.serve(async (req) => {
           email_address: email,
           display_name: displayName || email,
           status: "connected",
-          imap_host: imapHost,
+          imap_host: validatedImapHost,
           imap_port: imapPort,
           imap_secure: true,
-          smtp_host: smtpHost,
+          smtp_host: validatedSmtpHost,
           smtp_port: smtpPort,
           smtp_secure: true,
           credentials_ciphertext: credentialsCiphertext,

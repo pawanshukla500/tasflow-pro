@@ -770,6 +770,8 @@ function DevWorkspaceInner({
                 key={tab.id}
                 size="sm"
                 variant={surface === tab.id ? "default" : "ghost"}
+                aria-label={tab.label}
+                aria-pressed={surface === tab.id}
                 data-testid={`preview-tab-${tab.id}`}
                 className="h-7 px-2 text-xs whitespace-nowrap"
                 onClick={() => setSurface(tab.id)}

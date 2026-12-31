@@ -32,7 +32,7 @@ import {
 } from "@/lib/hulyTracker";
 import { PROJECT_BOARD_COLUMNS, pipelineStatusOf, type ProjectPipelineStatus } from "@/lib/projectPipeline";
 import type { TaskRow } from "@/hooks/useTasks";
-import { formatDateIST } from "@/lib/time";
+import { addDaysIST, formatDateIST, todayIST } from "@/lib/time";
 import { formatHours } from "@/lib/projectBudget";
 import { toast } from "sonner";
 
@@ -407,9 +407,7 @@ export function HulyIssueDetailPanel({
                       { label: "Tomorrow", offset: 1 },
                       { label: "+7d", offset: 7 },
                     ].map((preset) => {
-                      const d = new Date();
-                      d.setDate(d.getDate() + preset.offset);
-                      const ymd = d.toISOString().slice(0, 10);
+                      const ymd = addDaysIST(todayIST(), preset.offset);
                       return (
                         <button
                           key={preset.label}
