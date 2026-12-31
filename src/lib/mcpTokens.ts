@@ -48,16 +48,17 @@ export function mcpServerUrl(): string {
 /** Standards-compliant MCP OAuth 2.1 endpoints (RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256). */
 export function mcpOAuthEndpoints(): McpOAuthEndpoints {
   const base = `${env.supabaseUrl}/functions/v1/mcp-oauth`;
-  const appOrigin =
+  const appOrigin = (
     typeof window !== "undefined" && window.location?.origin
       ? window.location.origin
-      : env.appUrl || "https://task.youthnic.shop";
+      : env.appUrl || "https://task.youthnic.shop"
+  ).replace(/\/$/, "");
   return {
     serverUrl: mcpServerUrl(),
-    issuer: base,
+    issuer: appOrigin,
     protectedResourceMetadata: `${base}/.well-known/oauth-protected-resource`,
-    authServerMetadata: `${base}/.well-known/oauth-authorization-server`,
-    authorizeUrl: `${appOrigin.replace(/\/$/, "")}/oauth/authorize`,
+    authServerMetadata: `${appOrigin}/.well-known/oauth-authorization-server`,
+    authorizeUrl: `${appOrigin}/oauth/authorize`,
     tokenUrl: `${base}/token`,
     registrationUrl: `${base}/register`,
     scopes: [
@@ -66,7 +67,9 @@ export function mcpOAuthEndpoints(): McpOAuthEndpoints {
       "projects:read",
       "projects:write",
       "inbox:read",
+      "inbox:write",
       "workflows:read",
+      "workflows:write",
     ],
   };
 }

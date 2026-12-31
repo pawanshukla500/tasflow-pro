@@ -82,7 +82,7 @@ describe("MCP client snippets", () => {
   it("exposes OAuth 2.1 + PKCE metadata for ChatGPT, Claude, and Grok", () => {
     const oauth = mcpOAuthEndpoints();
     expect(oauth.protectedResourceMetadata).toContain("/functions/v1/mcp-oauth/.well-known/oauth-protected-resource");
-    expect(oauth.authServerMetadata).toContain("/functions/v1/mcp-oauth/.well-known/oauth-authorization-server");
+    expect(oauth.authServerMetadata).toBe(`${oauth.issuer}/.well-known/oauth-authorization-server`);
     expect(oauth.tokenUrl).toContain("/functions/v1/mcp-oauth/token");
     expect(oauth.registrationUrl).toContain("/functions/v1/mcp-oauth/register");
     expect(oauth.authorizeUrl).toContain("/oauth/authorize");

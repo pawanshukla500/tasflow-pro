@@ -267,7 +267,7 @@ export default function ProjectDetailPage() {
               </BreadcrumbItem>
               <BreadcrumbSeparator />
               <BreadcrumbItem>
-                <BreadcrumbPage className="font-mono text-muted-foreground">{projectIdentifier}</BreadcrumbPage>
+                <span className="font-mono text-muted-foreground">{projectIdentifier}</span>
               </BreadcrumbItem>
               <BreadcrumbSeparator />
               <BreadcrumbItem>

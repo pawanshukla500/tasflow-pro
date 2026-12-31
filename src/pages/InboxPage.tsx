@@ -238,14 +238,28 @@ const InboxPage = () => {
       if (items.length === 0) return;
       const idx = selectedItem ? items.findIndex((i) => itemKey(i) === itemKey(selectedItem)) : -1;
 
+      const scrollKeyIntoView = (targetItem: FeedItem) => {
+        const key = itemKey(targetItem);
+        const el = document.querySelector(`[data-inbox-key="${CSS.escape ? CSS.escape(key) : key}"]`);
+        if (el instanceof HTMLElement && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ block: "nearest" });
+        }
+      };
+
       if (e.key === "ArrowDown" || e.key === "j") {
         e.preventDefault();
         const next = items[Math.min(idx + 1, items.length - 1)];
-        if (next) handleSelectItem(next);
+        if (next) {
+          handleSelectItem(next);
+          scrollKeyIntoView(next);
+        }
       } else if (e.key === "ArrowUp" || e.key === "k") {
         e.preventDefault();
         const prev = items[Math.max(idx - 1, 0)];
-        if (prev) handleSelectItem(prev);
+        if (prev) {
+          handleSelectItem(prev);
+          scrollKeyIntoView(prev);
+        }
       } else if (selectedItem?.kind === "email") {
         const email = selectedItem.email;
         if (e.key === "e" || e.key === "Backspace") {
@@ -519,6 +533,7 @@ const InboxPage = () => {
                 return (
                   <div
                     key={key}
+                    data-inbox-key={key}
                     data-testid={`inbox-item-${email.id}`}
                     className={cn(
                       "group relative transition-colors select-none",
@@ -671,6 +686,7 @@ const InboxPage = () => {
               return (
                 <div
                   key={key}
+                  data-inbox-key={key}
                   className={cn(
                     "relative transition-colors select-none",
                     selected ? "bg-accent/70" : "hover:bg-muted/50",

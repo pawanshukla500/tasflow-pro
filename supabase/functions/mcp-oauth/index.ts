@@ -106,7 +106,11 @@ Deno.serve(async (req) => {
   const subPath = idx >= 0 ? url.pathname.slice(idx + "/mcp-oauth".length) || "/" : url.pathname;
   const endpointParam = url.searchParams.get("endpoint") || "";
 
-  const issuer = `${SUPABASE_URL}/functions/v1/mcp-oauth`;
+  // RFC 8414 §3.1: host-only issuer (no path component) resolves cleanly to
+  // `${APP_URL}/.well-known/oauth-authorization-server` served by the app origin (nginx),
+  // while OAuth API endpoints live on the Supabase Edge Function base URL.
+  const issuer = APP_URL;
+  const oauthBase = `${SUPABASE_URL}/functions/v1/mcp-oauth`;
   const mcpResource = `${SUPABASE_URL}/functions/v1/mcp-server`;
 
   // 1. RFC 9728 Protected Resource Metadata
@@ -120,11 +124,11 @@ Deno.serve(async (req) => {
       bearer_methods_supported: ["header"],
       scopes_supported: DEFAULT_SCOPES,
       resource_name: "TaskFlow Pro MCP Server",
-      resource_documentation: `${APP_URL}/settings?tab=integrations`,
+      resource_documentation: `${APP_URL}/integrations`,
     });
   }
 
-  // 2. RFC 8414 Authorization Server Metadata
+  // 2. RFC 8414 Authorization Server Metadata (also mirrored at `${APP_URL}/.well-known/oauth-authorization-server`)
   if (
     req.method === "GET" &&
     (subPath === "/.well-known/oauth-authorization-server" ||
@@ -134,16 +138,16 @@ Deno.serve(async (req) => {
     return json({
       issuer,
       authorization_endpoint: `${APP_URL}/oauth/authorize`,
-      token_endpoint: `${issuer}/token`,
-      registration_endpoint: `${issuer}/register`,
-      revocation_endpoint: `${issuer}/revoke`,
+      token_endpoint: `${oauthBase}/token`,
+      registration_endpoint: `${oauthBase}/register`,
+      revocation_endpoint: `${oauthBase}/revoke`,
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
       scopes_supported: DEFAULT_SCOPES,
-      service_documentation: `${APP_URL}/settings?tab=integrations`,
+      service_documentation: `${APP_URL}/integrations`,
     });
   }
 

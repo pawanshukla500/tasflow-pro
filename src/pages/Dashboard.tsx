@@ -183,8 +183,8 @@ const statusTokenColors: Record<string, string> = {
 const statusBadgeClasses: Record<string, string> = {
   todo: "bg-muted text-muted-foreground",
   in_progress: "bg-primary/12 text-primary",
-  pending_review: "bg-warning/15 text-warning",
-  in_review: "bg-warning/15 text-warning",
+  pending_review: "bg-warning/15 text-warning-ink",
+  in_review: "bg-warning/15 text-warning-ink",
   done: "bg-success/12 text-success",
   blocked: "bg-destructive/12 text-destructive",
 };
@@ -192,7 +192,7 @@ const statusBadgeClasses: Record<string, string> = {
 const workflowStatusStyle: Record<string, string> = {
   active: "bg-primary/10 text-primary",
   completed: "bg-success/10 text-success",
-  on_hold: "bg-warning/10 text-warning",
+  on_hold: "bg-warning/15 text-warning-ink",
   cancelled: "bg-destructive/10 text-destructive",
 };
 

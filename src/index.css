@@ -107,6 +107,7 @@
 
     --warning: 28 96% 52%;
     --warning-foreground: 0 0% 100%;
+    --warning-ink: 26 92% 30%;
 
     --border: 220 14% 89%;
     --input: 220 14% 86%;
@@ -233,6 +234,7 @@
     --dk-huly-priority-low-border: rgba(142, 153, 175, 0.28);
 
     --dk-huly-priority-none: #5A667E;
+    --dk-warning-ink: 32 95% 64%;
   }
 
   .dark,
@@ -266,6 +268,7 @@
 
     --warning: 38 96% 58%;
     --warning-foreground: 220 15% 10%;
+    --warning-ink: var(--dk-warning-ink);
 
     --border: 220 10% 16%;
     --input: 220 10% 18%;
@@ -539,6 +542,9 @@
   .huly-list-subheader {
     background-color: var(--huly-subheader-bg);
     border-bottom: 1px solid var(--huly-divider);
+  }
+  .text-warning-ink {
+    color: hsl(var(--warning-ink));
   }
   .huly-kbd {
     display: inline-flex;

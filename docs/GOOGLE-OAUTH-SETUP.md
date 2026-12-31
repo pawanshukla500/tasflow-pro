@@ -50,8 +50,12 @@ TaskFlow Pro supports **two built-in Google OAuth capabilities** so any user can
 Run once (after approving deployment):
 
 ```powershell
-# Generate a strong 32-byte encryption key for AES-256-GCM token storage
-$encKey = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
+# Generate a cryptographically secure 32-byte encryption key for AES-256-GCM token storage
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$rng.Dispose()
+$encKey = -join ($bytes | ForEach-Object { '{0:x2}' -f $_ })
 
 npx supabase secrets set `
   GOOGLE_OAUTH_CLIENT_ID="YOUR_CLIENT_ID.apps.googleusercontent.com" `

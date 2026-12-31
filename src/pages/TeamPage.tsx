@@ -962,9 +962,18 @@ const TeamPage = () => {
           </div>
         </div>
 
-        {/* Huly Contact / Employee Slide-Over Inspector */}
+        {/* Huly Contact / Employee Slide-Over Inspector (drawer overlay below lg, docked rail on lg+) */}
         {inspectMember && (
-          <aside className="hidden lg:flex w-80 xl:w-96 shrink-0 border-l border-border/70 bg-card/50 flex-col overflow-hidden">
+          <>
+            <div
+              className="fixed inset-0 z-40 bg-background/60 lg:hidden"
+              onClick={() => setInspectMember(null)}
+              aria-hidden="true"
+            />
+            <aside
+              aria-label={`${inspectMember.name} member inspector`}
+              className="fixed inset-y-0 right-0 z-50 flex w-full max-w-sm border-l border-border/70 bg-card shadow-xl flex-col overflow-hidden lg:static lg:inset-auto lg:z-auto lg:w-80 xl:w-96 lg:shrink-0 lg:bg-card/50 lg:shadow-none"
+            >
             <div className="flex items-center justify-between px-4 py-3 border-b border-border/60">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div
@@ -1071,6 +1080,7 @@ const TeamPage = () => {
               </div>
             </div>
           </aside>
+          </>
         )}
       </div>
 
