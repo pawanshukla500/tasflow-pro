@@ -196,16 +196,18 @@ export function deriveProjectIdentifier(name: string, explicit?: string | null):
   return (words[0].slice(0, 2) + words[1].slice(0, 1)).toUpperCase();
 }
 
-/** Deterministic issue number fallback when DB issue_number isn't populated yet. */
+/** Deterministic collision-resistant numeric fallback when DB issue_number isn't populated yet. */
 export function stableIssueNumber(taskId: string, explicitNumber?: number | null): number {
   if (typeof explicitNumber === "number" && Number.isFinite(explicitNumber) && explicitNumber > 0) {
     return Math.floor(explicitNumber);
   }
-  let hash = 0;
+  // 32-bit FNV-1a mapped across 900,000 buckets (100000..999999) to avoid short-modulo collisions.
+  let hash = 0x811c9dc5;
   for (let i = 0; i < taskId.length; i++) {
-    hash = (hash * 31 + taskId.charCodeAt(i)) % 899;
+    hash ^= taskId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
   }
-  return Math.abs(hash) + 101;
+  return (hash % 900_000) + 100_000;
 }
 
 export function formatIssueKey(

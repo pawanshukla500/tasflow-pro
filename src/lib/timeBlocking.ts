@@ -101,16 +101,22 @@ export function nextAvailableHour(
   for (let h = 9; h < preferredStart; h++) {
     if (!overlaps(h)) return h;
   }
-  // Then try half-hour increments if fractional slots (e.g. 10.5) occupied every whole hour
+  // Then try half-hour increments during standard work hours, then later evening slots up to 23:00
   for (let h = 9; h <= 17.5; h += 0.5) {
     if (!overlaps(h)) return h;
   }
-  // Fall back to the earliest end time within working bounds (or preferredStart)
+  for (let h = 18; h <= 23 - duration; h += 0.5) {
+    if (!overlaps(h)) return h;
+  }
+  // Never clamp backward onto an occupied late slot; return the next boundary after the latest slot.
   const latestEnd = daySlots.reduce(
-    (max, s) => Math.max(max, s.startHour + (s.durationHours || 1)),
+    (max, s) => {
+      const sDuration = Number.isFinite(s.durationHours) && s.durationHours > 0 ? s.durationHours : 1;
+      return Math.max(max, s.startHour + sDuration);
+    },
     preferredStart,
   );
-  return Math.min(18, latestEnd);
+  return Math.min(23, Math.max(preferredStart, latestEnd));
 }
 
 export function cycleSlotDuration(current: number): number {

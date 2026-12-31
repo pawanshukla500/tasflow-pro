@@ -129,10 +129,25 @@ Deno.serve(async (req) => {
       refresh_token_ciphertext: refreshCiphertext,
       expires_at: expiresAt,
       calendar_sync_enabled: true,
-      // Reflects freshly verified Gmail inbox setup so connection & inbox state stay atomic.
+      // Reflects freshly verified Gmail inbox setup so connection & inbox state stay consistent.
       gmail_tasks_enabled: gmailAccountConnected,
     }, { onConflict: "user_id" });
-    if (upsertErr) throw upsertErr;
+    if (upsertErr) {
+      if (gmailAccountConnected) {
+        // Compensating rollback so a failed user_google_connections write never leaves an active inbox sync row.
+        await admin
+          .from("user_email_accounts")
+          .update({
+            status: "disconnected",
+            sync_enabled: false,
+            last_error: "Google connection save failed; please reconnect",
+          })
+          .eq("user_id", stateRow.user_id)
+          .eq("provider", "gmail_oauth")
+          .eq("email_address", normalizedEmail);
+      }
+      throw upsertErr;
+    }
 
     const target = normalizeAppRedirect(
       stateRow.redirect_to,

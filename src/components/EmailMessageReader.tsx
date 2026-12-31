@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -113,6 +113,13 @@ export function EmailMessageReader({
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyDraft, setReplyDraft] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
+
+  // Always reset reply state when switching to a different email so drafts can never be sent to the wrong recipient.
+  useEffect(() => {
+    setReplyOpen(false);
+    setReplyDraft("");
+    setSendingReply(false);
+  }, [email.id]);
 
   const initials = (email.sender_name || email.sender_email || "?")
     .split(/\s+/)

@@ -782,6 +782,7 @@ const InboxPage = () => {
       >
         {selectedItem?.kind === "email" ? (
           <EmailMessageReader
+            key={selectedItem.email.id}
             email={selectedItem.email}
             account={accountById.get(selectedItem.email.account_id)}
             onBack={() => setMobileShowDetail(false)}

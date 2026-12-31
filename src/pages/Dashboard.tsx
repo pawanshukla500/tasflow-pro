@@ -573,7 +573,7 @@ const Dashboard = () => {
           <div className="huly-panel flex flex-col sm:flex-row sm:items-center gap-2.5 px-3 py-2">
             <div
               className="flex flex-wrap items-center gap-1 bg-muted/70 rounded-md p-0.5 w-fit"
-              role="tablist"
+              role="group"
               aria-label="Home scope"
             >
               {(
@@ -590,8 +590,7 @@ const Dashboard = () => {
                   key={opt.id}
                   type="button"
                   onClick={() => setScope(opt.id)}
-                  role="tab"
-                  aria-selected={scope === opt.id}
+                  aria-pressed={scope === opt.id}
                   className={cn(
                     "cursor-pointer h-7 px-2.5 rounded text-xs font-medium transition-colors",
                     scope === opt.id

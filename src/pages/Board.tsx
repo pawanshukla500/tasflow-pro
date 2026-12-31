@@ -101,7 +101,13 @@ const Board = () => {
   const { filterBoardTasks, filterDepartments, filterProfiles } = useAccessScope();
   const queryClient = useQueryClient();
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
-  const draggedIdRef = useRef<string | null>(null);
+  const pointerDragRef = useRef<{
+    taskId: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
   const [inspectTask, setInspectTask] = useState<TaskRow | null>(null);
   const [editingTask, setEditingTask] = useState<TaskRow | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
@@ -174,33 +180,83 @@ const Board = () => {
       newStatus,
     );
 
-  const handleDragStart = (e: React.DragEvent, task: TaskRow) => {
-    draggedIdRef.current = task.id;
-    setDraggedTaskId(task.id);
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", task.id);
-    requestAnimationFrame(() => {
-      if (e.currentTarget instanceof HTMLElement) e.currentTarget.style.opacity = "0.4";
-    });
-  };
-
-  const handleDragEnd = (e: React.DragEvent) => {
-    if (e.currentTarget instanceof HTMLElement) e.currentTarget.style.opacity = "1";
+  const clearPointerDrag = () => {
+    pointerDragRef.current = null;
     setDraggedTaskId(null);
     setDragOverCol(null);
-    window.setTimeout(() => {
-      draggedIdRef.current = null;
-    }, 0);
   };
 
-  const handleDrop = async (e: React.DragEvent, newStatus: TaskStatus) => {
-    e.preventDefault();
-    const taskId = e.dataTransfer.getData("text/plain") || draggedIdRef.current || "";
-    draggedIdRef.current = null;
-    if (!taskId) return;
+  useEffect(() => {
+    const onBlur = () => clearPointerDrag();
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, []);
+
+  const findColumnStatusAtPoint = (clientX: number, clientY: number): TaskStatus | null => {
+    if (typeof document.elementsFromPoint !== "function") return null;
+    const hit = document.elementsFromPoint(clientX, clientY);
+    for (const el of hit) {
+      const colAttr = (el as HTMLElement).dataset?.boardStatus as TaskStatus | undefined;
+      if (colAttr) return colAttr;
+    }
+    return null;
+  };
+
+  const handleCardPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    task: TaskRow,
+    canDrag: boolean,
+  ) => {
+    if (!canDrag || (e.pointerType === "mouse" && e.button !== 0)) return;
+    // Allow interactive buttons/menus inside the card to work normally on click/tap.
+    if ((e.target as HTMLElement | null)?.closest("button, a, input, [role='menuitem']")) {
+      return;
+    }
+    pointerDragRef.current = {
+      taskId: task.id,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore if capture unavailable */
+    }
+  };
+
+  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = pointerDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (!drag.active) {
+      if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
+      drag.active = true;
+      setDraggedTaskId(drag.taskId);
+    }
+    const over = findColumnStatusAtPoint(e.clientX, e.clientY);
+    setDragOverCol(over);
+  };
+
+  const handleCardPointerUp = async (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = pointerDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      /* ignore */
+    }
+    const wasActive = drag.active;
+    const taskId = drag.taskId;
+    clearPointerDrag();
+    if (!wasActive) return;
+
+    const newStatus = findColumnStatusAtPoint(e.clientX, e.clientY);
+    if (!newStatus) return;
     const task = getTask(taskId);
-    if (!task) return;
-    setDragOverCol(null);
+    if (!task || task.status === newStatus) return;
     if (!canMoveToStatus(task, newStatus)) {
       toast.error("You are not allowed to move this task to that status");
       return;
@@ -392,23 +448,13 @@ const Board = () => {
           return (
             <div
               key={col.status}
+              data-board-status={col.status}
               className={cn(
                 "w-[272px] xl:flex-1 xl:min-w-[232px] shrink-0 flex flex-col rounded-lg border overflow-hidden transition-colors bg-muted/25",
                 isOver
                   ? "border-primary/50 ring-1 ring-inset ring-primary/30 bg-primary/[0.04]"
                   : "border-border/70",
               )}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOverCol(col.status);
-              }}
-              onDragLeave={(e) => {
-                const t = e.currentTarget;
-                const r = e.relatedTarget as HTMLElement | null;
-                if (r && t.contains(r)) return;
-                setDragOverCol(null);
-              }}
-              onDrop={(e) => void handleDrop(e, col.status)}
             >
               {/* Huly Column Header (colored status dot + title + count) */}
               <div className="flex items-center gap-2 px-3 pt-2.5 pb-2 shrink-0">
@@ -460,13 +506,15 @@ const Board = () => {
                   return (
                     <div
                       key={task.id}
-                      draggable={allowed.length > 0}
-                      onDragStart={(e) => handleDragStart(e, task)}
-                      onDragEnd={handleDragEnd}
+                      onPointerDown={(e) => handleCardPointerDown(e, task, allowed.length > 0)}
+                      onPointerMove={handleCardPointerMove}
+                      onPointerUp={(e) => void handleCardPointerUp(e)}
+                      onPointerCancel={clearPointerDrag}
+                      onLostPointerCapture={clearPointerDrag}
                       className={cn(
-                        "rounded-lg border border-border/75 bg-card p-3 hover:border-primary/45 transition-colors space-y-2.5",
+                        "rounded-lg border border-border/75 bg-card p-3 hover:border-primary/45 transition-colors space-y-2.5 select-none",
                         allowed.length > 0
-                          ? "cursor-grab active:cursor-grabbing"
+                          ? "touch-none cursor-grab active:cursor-grabbing"
                           : "cursor-pointer",
                         isDragging && "huly-kanban-card-dragging opacity-75",
                       )}

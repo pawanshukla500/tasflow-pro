@@ -607,6 +607,7 @@ const SettingsPage = () => {
                   <button
                     key={t.id}
                     type="button"
+                    aria-pressed={theme === t.id}
                     onClick={() => {
                       setTheme(t.id);
                       toast.success(`Theme: ${t.label}`);

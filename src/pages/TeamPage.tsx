@@ -726,6 +726,7 @@ const TeamPage = () => {
             <div className="relative flex-1 min-w-0">
               <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <Input
+                aria-label="Search members by name or email"
                 className="pl-8 h-8 text-xs bg-background/70"
                 placeholder="Search members by name or email…"
                 value={search}

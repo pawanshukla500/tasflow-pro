@@ -120,33 +120,48 @@ async function syncGmailAccount(
 
   const headers = { Authorization: `Bearer ${accessToken}` };
   const messageIds = new Set<string>();
-  let latestHistoryId = (account.sync_cursor as string | null) || null;
+  const previousCursor = (account.sync_cursor as string | null) || null;
+  let candidateHistoryId = previousCursor;
   let usedHistorySync = false;
+  let historyIncomplete = false;
 
   // Incremental sync via Gmail History API (modeled on Huly's SyncManager.partSync)
-  if (latestHistoryId) {
-    const historyUrl = new URL("https://gmail.googleapis.com/gmail/v1/users/me/history");
-    historyUrl.searchParams.set("startHistoryId", latestHistoryId);
-    historyUrl.searchParams.set("historyTypes", "messageAdded");
-    historyUrl.searchParams.set("maxResults", String(Math.min(maxMessages, 100)));
+  if (previousCursor) {
+    let pageToken: string | null = null;
+    for (let page = 0; page < 5; page++) {
+      const historyUrl = new URL("https://gmail.googleapis.com/gmail/v1/users/me/history");
+      historyUrl.searchParams.set("startHistoryId", previousCursor);
+      historyUrl.searchParams.set("historyTypes", "messageAdded");
+      historyUrl.searchParams.set("maxResults", String(Math.min(maxMessages, 100)));
+      if (pageToken) historyUrl.searchParams.set("pageToken", pageToken);
 
-    const hRes = await fetch(historyUrl, { headers });
-    if (hRes.ok) {
-      const hBody = await hRes.json();
-      usedHistorySync = true;
-      if (hBody.historyId) latestHistoryId = String(hBody.historyId);
-      for (const h of hBody.history || []) {
-        for (const added of h.messagesAdded || []) {
-          const msg = added.message;
-          if (msg?.id && !(msg.labelIds || []).includes("DRAFT")) {
-            messageIds.add(String(msg.id));
+      const hRes = await fetch(historyUrl, { headers });
+      if (hRes.ok) {
+        const hBody = await hRes.json();
+        usedHistorySync = true;
+        if (hBody.historyId) candidateHistoryId = String(hBody.historyId);
+        for (const h of hBody.history || []) {
+          for (const added of h.messagesAdded || []) {
+            const msg = added.message;
+            if (msg?.id && !(msg.labelIds || []).includes("DRAFT")) {
+              messageIds.add(String(msg.id));
+            }
           }
         }
+        pageToken = hBody.nextPageToken ? String(hBody.nextPageToken) : null;
+        if (!pageToken || messageIds.size >= maxMessages) {
+          if (pageToken) historyIncomplete = true;
+          break;
+        }
+      } else if (hRes.status === 404) {
+        usedHistorySync = false;
+        break;
+      } else {
+        const errBody = await hRes.json().catch(() => ({}));
+        throw new Error(errBody?.error?.message || "Gmail history sync failed");
       }
-    } else if (hRes.status !== 404) {
-      const errBody = await hRes.json().catch(() => ({}));
-      throw new Error(errBody?.error?.message || "Gmail history sync failed");
     }
+    if (pageToken) historyIncomplete = true;
   }
 
   // Initial / fallback paginated sync (modeled on Huly's SyncManager.fullSync)
@@ -164,16 +179,25 @@ async function syncGmailAccount(
     }
   }
 
+  const allMessageIds = Array.from(messageIds);
+  if (usedHistorySync && allMessageIds.length > maxMessages) {
+    historyIncomplete = true;
+  }
+
   const rows: Record<string, unknown>[] = [];
-  for (const msgId of Array.from(messageIds).slice(0, maxMessages)) {
+  let hadFetchFailure = false;
+  for (const msgId of allMessageIds.slice(0, maxMessages)) {
     const msgRes = await fetch(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}?format=full`,
       { headers },
     );
-    if (!msgRes.ok) continue;
+    if (!msgRes.ok) {
+      if (msgRes.status !== 404) hadFetchFailure = true;
+      continue;
+    }
     const msg = (await msgRes.json()) as GmailMessageResponse;
-    if (msg.historyId && (!latestHistoryId || BigInt(msg.historyId) > BigInt(latestHistoryId))) {
-      latestHistoryId = String(msg.historyId);
+    if (msg.historyId && (!candidateHistoryId || BigInt(msg.historyId) > BigInt(candidateHistoryId))) {
+      candidateHistoryId = String(msg.historyId);
     }
 
     const msgHeaders = msg.payload?.headers;
@@ -227,11 +251,20 @@ async function syncGmailAccount(
     .select("id", { count: "exact", head: true })
     .eq("account_id", account.id);
 
+  // Only advance the incremental history cursor when every page and message fetch succeeded completely,
+  // so no message is ever permanently skipped past startHistoryId.
+  const nextCursor =
+    usedHistorySync && (historyIncomplete || hadFetchFailure)
+      ? previousCursor
+      : hadFetchFailure && previousCursor
+        ? previousCursor
+        : candidateHistoryId;
+
   await admin
     .from("user_email_accounts")
     .update({
       status: "connected",
-      sync_cursor: latestHistoryId,
+      sync_cursor: nextCursor,
       last_synced_at: new Date().toISOString(),
       last_error: null,
       synced_count: count ?? rows.length,
@@ -312,9 +345,13 @@ async function syncImapAccount(
       .trim()
       .split(/\s+/)
       .map((s) => Number(s))
-      .filter((n) => Number.isFinite(n) && n > lastUid);
+      .filter((n) => Number.isFinite(n) && n > lastUid)
+      .sort((a, b) => a - b);
 
-    const targetUids = allUids.slice(-Math.min(maxMessages, 25));
+    // Advance contiguously from the oldest unread-since-cursor UID so subsequent `UID ${lastUid + 1}:*`
+    // syncs never permanently jump over earlier messages.
+    const batchSize = Math.min(maxMessages, 25);
+    const targetUids = allUids.slice(0, batchSize);
     const rows: Record<string, unknown>[] = [];
     let highestUid = lastUid;
 
