@@ -356,11 +356,17 @@ Deno.serve(async (req) => {
         .map(sanitizeRowForFirestore);
       const mirrorRes = await mirrorCollectionToFirestore(accessToken, projectId, col, rows);
       if (mirrorRes.status === "not_provisioned") break;
+      if (mirrorRes.status === "error") {
+        throw new Error(`Firebase Firestore mirror failed for "${col}": ${mirrorRes.error || "commit error"}`);
+      }
     }
 
     const fsExport = await exportFirestoreDatabase(accessToken, projectId, [
       ...FIRESTORE_MIRROR_COLLECTIONS,
     ]);
+    if (fsExport.status === "error") {
+      throw new Error(`Firebase Firestore export failed: ${fsExport.error || "export error"}`);
+    }
 
     // 3. Build, serialize, gzip-compress, and SHA-256 hash the unified backup archive.
     const archive = buildBackupArchive({
@@ -435,22 +441,10 @@ Deno.serve(async (req) => {
       run_id: runId,
       ist_date: istDate,
     });
-    await uploadPrivateObject(
-      accessToken,
-      bucket,
-      LATEST_POINTER_PATH,
-      manifestBytes,
-      "application/json",
-      {
-        run_id: runId,
-        ist_date: istDate,
-      },
-    );
 
-    // Clean up temporary staging object now that the verified copy is safely promoted.
-    await deletePrivateObject(accessToken, bucket, stagingPath);
-
-    await admin
+    // Record verified status in backup_runs BEFORE flipping `latest-verified.json` so a DB failure
+    // never leaves `latest-verified.json` pointing at a run marked failed.
+    const { error: auditErr } = await admin
       .from("backup_runs")
       .update({
         status: "verified",
@@ -465,6 +459,29 @@ Deno.serve(async (req) => {
         firestore_status: archive.firebase_firestore.status,
       })
       .eq("id", runId);
+    if (auditErr) {
+      throw new Error(`Could not record verified backup run: ${auditErr.message}`);
+    }
+
+    // Final atomic promotion step: flip `latest-verified.json` only after archive, manifest, and DB audit succeed.
+    await uploadPrivateObject(
+      accessToken,
+      bucket,
+      LATEST_POINTER_PATH,
+      manifestBytes,
+      "application/json",
+      {
+        run_id: runId,
+        ist_date: istDate,
+      },
+    );
+
+    // Best-effort cleanup of the temporary staging object (never fails an already-promoted backup).
+    try {
+      await deletePrivateObject(accessToken, bucket, stagingPath);
+    } catch (cleanupErr) {
+      console.warn("Non-fatal staging cleanup warning:", cleanupErr);
+    }
 
     return json({
       ok: true,

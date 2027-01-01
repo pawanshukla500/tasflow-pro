@@ -320,7 +320,10 @@ export async function syncPullRequestToDb(
   } else {
     existingQ = existingQ.is("organization_id", null);
   }
-  const { data: existingUpdated } = await existingQ.select("id");
+  const { data: existingUpdated, error: existingErr } = await existingQ.select("id");
+  if (existingErr) {
+    throw new Error(`Failed to update existing PR link (${canonicalRepoFullName}#${opts.pr.number}): ${existingErr.message}`);
+  }
 
   // 2. Match TaskFlow IDs in title, branch name, and description.
   const matches = matchPrToTasks(
@@ -347,10 +350,13 @@ export async function syncPullRequestToDb(
       ...baseFields,
     };
 
-    const { error } = await admin
+    const { error: upsertErr } = await admin
       .from("task_github_prs")
       .upsert(row, { onConflict: "task_id,repo_full_name,pr_number" });
-    if (!error) linkedCount += 1;
+    if (upsertErr) {
+      throw new Error(`Failed to link PR ${canonicalRepoFullName}#${opts.pr.number} to task ${m.taskId}: ${upsertErr.message}`);
+    }
+    linkedCount += 1;
   }
 
   return {
