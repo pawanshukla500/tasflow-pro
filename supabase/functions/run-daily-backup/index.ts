@@ -39,15 +39,6 @@ import {
 
 const LATEST_POINTER_PATH = "private-backups/latest-verified.json";
 
-const REQUIRED_BACKUP_TABLES = new Set([
-  "organizations",
-  "profiles",
-  "projects",
-  "tasks",
-  "project_github_repos",
-  "task_github_prs",
-]);
-
 const FIRESTORE_EXCLUDED_FIELDS = new Set([
   "webhook_secret",
   "access_token_encrypted",
@@ -63,41 +54,24 @@ function sanitizeRowForFirestore(row: Record<string, unknown> & { id: string }):
   return clean as Record<string, unknown> & { id: string };
 }
 
-const TABLE_ORDER_COLUMN: Record<string, string> = {
-  task_assignees: "task_id",
-  department_managers: "department_id",
-};
-
 async function exportAllRows(
   admin: SupabaseClient,
   table: string,
 ): Promise<Record<string, unknown>[]> {
   const PAGE = 1000;
   const rows: Record<string, unknown>[] = [];
-  const primaryOrder = TABLE_ORDER_COLUMN[table] || "id";
 
   for (let offset = 0; ; offset += PAGE) {
-    let { data, error } = await admin
+    // Every table in BACKUP_TABLES has a unique `id` primary key, giving strictly deterministic page boundaries.
+    const { data, error } = await admin
       .from(table)
       .select("*")
-      .order(primaryOrder, { ascending: true })
+      .order("id", { ascending: true })
       .range(offset, offset + PAGE - 1);
 
-    // Fallback to created_at ordering if a table lacks the expected primary key column.
-    if (error && /42703|does not exist/i.test(error.message) && error.message.includes(primaryOrder)) {
-      ({ data, error } = await admin
-        .from(table)
-        .select("*")
-        .order("created_at", { ascending: true })
-        .range(offset, offset + PAGE - 1));
-    }
-
     if (error) {
-      // Never silently drop missing/inaccessible REQUIRED tables (including tasks & task-to-PR links).
-      if (!REQUIRED_BACKUP_TABLES.has(table) && /does not exist|42P01|PGRST205|schema cache/i.test(error.message)) {
-        return [];
-      }
-      throw new Error(`Export failed for table "${table}": ${error.message}`);
+      // Fail-closed: never silently drop rows or promote an incomplete backup on any export error.
+      throw new Error(`Export failed for table "${table}" at offset ${offset}: ${error.message}`);
     }
     const batch = (data || []) as Record<string, unknown>[];
     rows.push(...batch);

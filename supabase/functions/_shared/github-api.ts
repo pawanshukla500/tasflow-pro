@@ -229,7 +229,9 @@ export async function loadOrgTasksAndProjectKeys(
 ): Promise<{ tasks: TaskMatchCandidate[]; projectKeyById: Map<string, string> }> {
   let projQ = admin.from("projects").select("id, name, identifier");
   if (organizationId) projQ = projQ.eq("organization_id", organizationId);
-  const { data: projects } = await projQ;
+  else projQ = projQ.is("organization_id", null);
+  const { data: projects, error: projErr } = await projQ;
+  if (projErr) throw new Error(projErr.message);
 
   const projectKeyById = new Map<string, string>();
   for (const p of projects || []) {
@@ -242,12 +244,19 @@ export async function loadOrgTasksAndProjectKeys(
     let q = admin
       .from("tasks")
       .select("id, project_id, issue_number")
+      .order("id", { ascending: true })
       .range(offset, offset + PAGE - 1);
     if (organizationId) q = q.eq("organization_id", organizationId);
+    else q = q.is("organization_id", null);
     const { data, error } = await q;
     if (error && /issue_number|42703/i.test(error.message)) {
-      let fb = admin.from("tasks").select("id, project_id").range(offset, offset + PAGE - 1);
+      let fb = admin
+        .from("tasks")
+        .select("id, project_id")
+        .order("id", { ascending: true })
+        .range(offset, offset + PAGE - 1);
       if (organizationId) fb = fb.eq("organization_id", organizationId);
+      else fb = fb.is("organization_id", null);
       const fbRes = await fb;
       if (fbRes.error) throw new Error(fbRes.error.message);
       const batch = (fbRes.data || []) as TaskMatchCandidate[];

@@ -42,7 +42,8 @@ export function safeExternalGitHubUrl(url: string | null | undefined): string | 
   if (!url) return null;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === "https:" && (host === "github.com" || host === "www.github.com")) {
       return parsed.toString();
     }
     return null;
