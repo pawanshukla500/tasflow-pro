@@ -330,7 +330,7 @@ export async function syncPullRequestToDb(
   } else {
     existingQ = existingQ.is("organization_id", null);
   }
-  const { data: existingUpdated, error: existingErr } = await existingQ.select("id");
+  const { data: existingUpdated, error: existingErr } = await existingQ.select("id, task_id, matched_by");
   if (existingErr) {
     throw new Error(`Failed to update existing PR link (${canonicalRepoFullName}#${opts.pr.number}): ${existingErr.message}`);
   }
@@ -345,6 +345,22 @@ export async function syncPullRequestToDb(
     opts.tasks,
     opts.projectKeyById,
   );
+  const matchedTaskIds = new Set(matches.map((m) => m.taskId));
+
+  // 3. Remove obsolete auto-matched links if a PR edit removed a previously referenced TaskFlow ID
+  //    (never touch explicit manual links).
+  const staleAutoLinkIds = (existingUpdated || [])
+    .filter((row) => row.matched_by !== "manual" && !matchedTaskIds.has(String(row.task_id)))
+    .map((row) => String(row.id));
+  if (staleAutoLinkIds.length > 0) {
+    const { error: staleDelErr } = await admin
+      .from("task_github_prs")
+      .delete()
+      .in("id", staleAutoLinkIds);
+    if (staleDelErr) {
+      throw new Error(`Failed to prune stale auto-matched PR links: ${staleDelErr.message}`);
+    }
+  }
 
   let linkedCount = 0;
   for (const m of matches) {

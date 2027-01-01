@@ -386,35 +386,48 @@ export async function exportFirestoreDatabase(
 }> {
   const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`;
 
-  // Discover all root collection IDs dynamically, merged with knownCollections.
+  // Discover all root collection IDs dynamically (paginated), merged with knownCollections.
   const discovered = new Set<string>(knownCollections);
   try {
-    const listIdsRes = await fetch(`${base}:listCollectionIds`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ pageSize: 100 }),
-    });
-    if (listIdsRes.status === 404) {
-      return {
-        status: "not_provisioned",
-        collections: {},
-        counts: {},
-        error: "Firebase Firestore (default) database not provisioned",
-      };
-    }
-    if (listIdsRes.ok) {
+    let listPageToken: string | undefined;
+    while (true) {
+      const listIdsRes = await fetch(`${base}:listCollectionIds`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          pageSize: 100,
+          ...(listPageToken ? { pageToken: listPageToken } : {}),
+        }),
+      });
+      if (listIdsRes.status === 404) {
+        return {
+          status: "not_provisioned",
+          collections: {},
+          counts: {},
+          error: "Firebase Firestore (default) database not provisioned",
+        };
+      }
+      if (!listIdsRes.ok) {
+        const txt = await listIdsRes.text();
+        if (/NOT_FOUND|does not exist|Cloud Firestore API has not been used/i.test(txt)) {
+          return { status: "not_provisioned", collections: {}, counts: {}, error: txt.slice(0, 240) };
+        }
+        return {
+          status: "error",
+          collections: {},
+          counts: {},
+          error: `Firestore listCollectionIds failed [${listIdsRes.status}]: ${txt.slice(0, 240)}`,
+        };
+      }
       const json = await listIdsRes.json();
       for (const cid of (json.collectionIds as string[] | undefined) || []) {
         discovered.add(cid);
       }
-    } else {
-      const txt = await listIdsRes.text();
-      if (/NOT_FOUND|does not exist|Cloud Firestore API has not been used/i.test(txt)) {
-        return { status: "not_provisioned", collections: {}, counts: {}, error: txt.slice(0, 240) };
-      }
+      listPageToken = json.nextPageToken ? String(json.nextPageToken) : undefined;
+      if (!listPageToken) break;
     }
   } catch (err) {
     return {
