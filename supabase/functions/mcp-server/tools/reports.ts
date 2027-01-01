@@ -45,6 +45,7 @@ async function fetchScopedReportTasks(
         .select(selectCols)
         .order("created_at", { ascending: false })
         .range(offset, offset + PAGE - 1);
+      if (access.organizationId) q = q.eq("organization_id", access.organizationId);
       if (args.status) q = q.eq("status", String(args.status));
       if (deptId) q = q.eq("department_id", deptId);
       if (args.from) q = q.gte("created_at", String(args.from));

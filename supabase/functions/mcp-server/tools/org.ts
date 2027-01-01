@@ -3,6 +3,7 @@ import { istToday } from "../../_shared/ist.ts";
 import {
   assertDepartmentInScope,
   canViewTask,
+  fetchScopedTaskIds,
   filterDepartmentsInScope,
   filterTeamMembersInScope,
 } from "./rbac.ts";
@@ -123,16 +124,12 @@ export const orgTools: McpTool[] = [
         assertDepartmentInScope(access, requestedDept, "view this department's overview");
       }
 
-      const [deptsRes, profilesRes, tasksRes, projectsRes] = await Promise.all([
+      const [deptsRes, profilesRes, projectsRes] = await Promise.all([
         client.from("departments").select("id, name, color, head_id").order("name"),
         client
           .from("profiles")
           .select("id, name, email, position, department_id, active")
           .order("name"),
-        client
-          .from("tasks")
-          .select("id, title, status, priority, due_date, department_id, project_id, created_by, task_assignees ( user_id )")
-          .limit(1000),
         client
           .from("projects")
           .select("id, name, identifier, priority_tier, lifecycle_status, status, department_id, created_by")
@@ -141,7 +138,44 @@ export const orgTools: McpTool[] = [
 
       if (deptsRes.error) throw new Error(deptsRes.error.message);
       if (profilesRes.error) throw new Error(profilesRes.error.message);
-      if (tasksRes.error) throw new Error(tasksRes.error.message);
+
+      type OverviewTask = {
+        id: string;
+        title: string;
+        status: string;
+        priority: string;
+        due_date: string | null;
+        department_id: string | null;
+        project_id: string | null;
+        created_by: string | null;
+        task_assignees?: Array<{ user_id: string }>;
+      };
+      const taskSelect =
+        "id, title, status, priority, due_date, department_id, project_id, created_by, task_assignees ( user_id )";
+      const rawTasks: OverviewTask[] = [];
+      if (access.hasFullAccess || access.isHR) {
+        const PAGE = 1000;
+        for (let offset = 0; ; offset += PAGE) {
+          let q = client.from("tasks").select(taskSelect).range(offset, offset + PAGE - 1);
+          if (access.organizationId) q = q.eq("organization_id", access.organizationId);
+          const { data, error } = await q;
+          if (error) throw new Error(error.message);
+          const batch = (data || []) as OverviewTask[];
+          rawTasks.push(...batch);
+          if (batch.length < PAGE) break;
+        }
+      } else {
+        const scopedIds = await fetchScopedTaskIds(client, access);
+        const CHUNK = 200;
+        for (let i = 0; i < (scopedIds || []).length; i += CHUNK) {
+          const { data, error } = await client
+            .from("tasks")
+            .select(taskSelect)
+            .in("id", scopedIds!.slice(i, i + CHUNK));
+          if (error) throw new Error(error.message);
+          rawTasks.push(...((data || []) as OverviewTask[]));
+        }
+      }
 
       let departments = filterDepartmentsInScope(deptsRes.data || [], access);
       if (requestedDept) {
@@ -162,17 +196,6 @@ export const orgTools: McpTool[] = [
       }
 
       const memberIdSet = new Set(members.map((m) => m.id));
-      const rawTasks = (tasksRes.data || []) as Array<{
-        id: string;
-        title: string;
-        status: string;
-        priority: string;
-        due_date: string | null;
-        department_id: string | null;
-        project_id: string | null;
-        created_by: string | null;
-        task_assignees?: Array<{ user_id: string }>;
-      }>;
 
       const visibleTasks = rawTasks.filter((t) => {
         if (!canViewTask(access, t)) return false;

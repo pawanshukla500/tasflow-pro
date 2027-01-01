@@ -39,6 +39,7 @@ async function fetchScopedDashboardTasks(
         .select(selectCols)
         .order("created_at", { ascending: false })
         .range(offset, offset + PAGE - 1);
+      if (access.organizationId) q = q.eq("organization_id", access.organizationId);
       if (opts.departmentId) q = q.eq("department_id", opts.departmentId);
       if (opts.from) q = q.gte("due_date", opts.from);
       if (opts.to) q = q.lte("due_date", opts.to);

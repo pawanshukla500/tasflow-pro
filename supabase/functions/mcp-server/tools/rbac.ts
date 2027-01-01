@@ -706,53 +706,19 @@ export async function fetchAccessibleTaskProjectIds(
   if (access.hasFullAccess || access.isHR) return undefined;
 
   const projectIds = new Set<string>();
-  const targetUserIds = access.isMember
-    ? [access.userId]
-    : [...(access.visibleUserIds || new Set([access.userId]))];
+  const scopedTaskIds = await fetchScopedTaskIds(client, access);
+  if (!scopedTaskIds || scopedTaskIds.length === 0) return projectIds;
 
-  const [assignedRes, createdRes, deptRes] = await Promise.all([
-    targetUserIds.length > 0
-      ? client.from("task_assignees").select("task_id").in("user_id", targetUserIds)
-      : Promise.resolve({ data: [] }),
-    targetUserIds.length > 0
-      ? client
-          .from("tasks")
-          .select("project_id")
-          .in("created_by", targetUserIds)
-          .not("project_id", "is", null)
-      : Promise.resolve({ data: [] }),
-    access.isManager && access.departmentIds && access.departmentIds.length > 0
-      ? client
-          .from("tasks")
-          .select("project_id")
-          .in("department_id", access.departmentIds)
-          .not("project_id", "is", null)
-      : Promise.resolve({ data: [] }),
-  ]);
-
-  for (const row of (createdRes.data as Array<{ project_id: string | null }> | null) || []) {
-    if (row.project_id) projectIds.add(row.project_id);
-  }
-  for (const row of (deptRes.data as Array<{ project_id: string | null }> | null) || []) {
-    if (row.project_id) projectIds.add(row.project_id);
-  }
-
-  const assignedTaskIds = [
-    ...new Set(
-      ((assignedRes.data as Array<{ task_id: string }> | null) || []).map((a) => a.task_id),
-    ),
-  ];
-  if (assignedTaskIds.length > 0) {
-    const CHUNK = 150;
-    for (let i = 0; i < assignedTaskIds.length; i += CHUNK) {
-      const { data } = await client
-        .from("tasks")
-        .select("project_id")
-        .in("id", assignedTaskIds.slice(i, i + CHUNK))
-        .not("project_id", "is", null);
-      for (const row of (data as Array<{ project_id: string | null }> | null) || []) {
-        if (row.project_id) projectIds.add(row.project_id);
-      }
+  const CHUNK = 200;
+  for (let i = 0; i < scopedTaskIds.length; i += CHUNK) {
+    const { data, error } = await client
+      .from("tasks")
+      .select("project_id")
+      .in("id", scopedTaskIds.slice(i, i + CHUNK))
+      .not("project_id", "is", null);
+    if (error) throw new Error(error.message);
+    for (const row of (data as Array<{ project_id: string | null }> | null) || []) {
+      if (row.project_id) projectIds.add(row.project_id);
     }
   }
 
