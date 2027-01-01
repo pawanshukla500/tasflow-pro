@@ -32,6 +32,7 @@ TaskFlow Pro supports **two built-in Google OAuth capabilities** so any user can
      - `profile`
      - `https://www.googleapis.com/auth/gmail.readonly`
      - `https://www.googleapis.com/auth/gmail.modify`
+     - `https://www.googleapis.com/auth/gmail.send`
      - `https://www.googleapis.com/auth/calendar.readonly`
    - While in **Testing** mode, add test Gmail emails under **Test users** (or click **Publish App** + submit Google verification for public multi-tenant rollout).
 3. Go to **APIs & Services** → **Credentials** → **Create Credentials** → **OAuth client ID**:
@@ -39,7 +40,8 @@ TaskFlow Pro supports **two built-in Google OAuth capabilities** so any user can
    - Authorized JavaScript origins:
      - `https://task.youthnic.shop`
      - `http://localhost:8080`
-   - Authorized redirect URIs:
+   - Authorized redirect URIs (either works — branded recommended):
+     - `https://task.youthnic.shop/api/google/oauth/callback`
      - `https://nekdjoquirhecmejuoba.supabase.co/functions/v1/google-oauth-callback`
 4. Copy the generated **Client ID** and **Client Secret**.
 

@@ -77,8 +77,10 @@ project_id = "nekdjoquirhecmejuoba"
     verify_jwt = true
   [functions.email-account-connect]
     verify_jwt = true
+  # Gateway JWT check off so pg_cron background sync can call with internal service key.
+  # The function itself enforces either isInternalServiceRequest or requireUser(req).
   [functions.email-sync]
-    verify_jwt = true
+    verify_jwt = false
   [functions.email-send-reply]
     verify_jwt = true
   [functions.microsoft-oauth-start]

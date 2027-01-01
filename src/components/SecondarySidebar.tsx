@@ -56,6 +56,7 @@ import {
   TIER_META,
 } from "@/lib/hulyTracker";
 import { PRIMARY_MODULES } from "@/lib/workspaceNav";
+import { needsGmailReconnect } from "@/lib/emailIntegration";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -325,18 +326,39 @@ export function SecondarySidebar({
               {emailInbox.accounts.length === 0 ? (
                 <div className="mx-1.5 rounded-md border border-dashed border-sidebar-border bg-muted/30 p-2.5 space-y-2">
                   <p className="text-[11px] text-muted-foreground leading-snug">
-                    Connect Gmail or IMAP to sync incoming mail into your Inbox.
+                    Connect your Gmail, Outlook, or IMAP inbox directly into TaskFlow.
                   </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    className="w-full h-7 text-[11px] font-medium"
-                    onClick={openConnectEmail}
-                  >
-                    <Plus className="h-3 w-3 mr-1" />
-                    Connect email
-                  </Button>
+                  <div className="flex flex-col gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="w-full h-7 text-[11px] font-medium cursor-pointer"
+                      data-testid="sidebar-connect-gmail-btn"
+                      onClick={() => {
+                        void emailInbox
+                          .connectGmailOAuth(`${window.location.origin}/inbox`)
+                          .then((res) => {
+                            if (res.mode === "popup") {
+                              toast.success("Gmail connected. Syncing inbox…");
+                            }
+                          })
+                          .catch((err) => {
+                            toast.error(err instanceof Error ? err.message : "Could not connect Gmail");
+                          });
+                      }}
+                    >
+                      <AiBrandIcon brand="google" size={12} className="mr-1.5" />
+                      Connect Gmail
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => openConnectEmail()}
+                      className="text-[10px] text-muted-foreground hover:text-foreground hover:underline text-center cursor-pointer"
+                    >
+                      Outlook / Zoho / IMAP
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <>
@@ -345,16 +367,27 @@ export function SecondarySidebar({
                     const accUnread = emailInbox.emails.filter(
                       (e) => e.account_id === acc.id && !e.is_read && !e.is_archived && e.folder === "inbox",
                     ).length;
+                    const reconnectNeeded = needsGmailReconnect(acc);
                     const statusColor =
                       acc.status === "error"
                         ? "bg-destructive"
-                        : acc.status === "syncing"
+                        : reconnectNeeded || acc.status === "syncing"
                           ? "bg-warning animate-pulse"
                           : "bg-success";
                     return (
                       <button
                         key={acc.id}
                         type="button"
+                        aria-label={
+                          reconnectNeeded
+                            ? `${acc.email_address} — Gmail session expired; open Inbox to reconnect`
+                            : acc.email_address
+                        }
+                        title={
+                          reconnectNeeded
+                            ? `${acc.email_address} — Gmail session expired (click to open Inbox and reconnect)`
+                            : acc.email_address
+                        }
                         onClick={() => {
                           setInboxFilter({
                             stream: "emails",
@@ -366,7 +399,10 @@ export function SecondarySidebar({
                         }}
                         className={navItemClass(active)}
                       >
-                        <span className={cn("h-2 w-2 rounded-full shrink-0", statusColor)} />
+                        <span
+                          aria-hidden="true"
+                          className={cn("h-2 w-2 rounded-full shrink-0", statusColor)}
+                        />
                         <span className="flex-1 truncate text-left text-xs">{acc.email_address}</span>
                         {accUnread > 0 && (
                           <span className="text-[10px] font-mono-num text-muted-foreground">{accUnread}</span>
@@ -376,7 +412,7 @@ export function SecondarySidebar({
                   })}
                   <button
                     type="button"
-                    onClick={openConnectEmail}
+                    onClick={() => openConnectEmail()}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />

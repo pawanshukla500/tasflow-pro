@@ -37,8 +37,10 @@ import {
   type EmailProvider,
   type EmailProviderPreset,
   type OutlookOAuthStatus,
+  type StartGmailConnectOptions,
 } from "@/lib/emailIntegration";
 import { getGoogleOAuthStatus, type GoogleOAuthStatus } from "@/lib/googleIntegration";
+import { prewarmGmailPopupAuth } from "@/integrations/firebase/auth";
 import { AiBrandIcon } from "@/components/AiBrandIcon";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -51,6 +53,7 @@ interface ConnectEmailAccountDialogProps {
   onConnectGmailOAuth: (
     redirectTo?: string,
     loginHint?: string,
+    options?: StartGmailConnectOptions,
   ) => Promise<{ mode: "redirect" | "popup" } | void>;
   onConnectOutlookOAuth?: (redirectTo?: string, loginHint?: string) => Promise<void>;
   onConnectImap: (input: ConnectImapInput) => Promise<unknown>;
@@ -110,6 +113,7 @@ export function ConnectEmailAccountDialog({
   useEffect(() => {
     if (!open) return;
     let active = true;
+    prewarmGmailPopupAuth();
     void Promise.all([getGoogleOAuthStatus(), getOutlookOAuthStatus()]).then(([g, m]) => {
       if (!active) return;
       setGoogleStatus(g);
@@ -162,7 +166,11 @@ export function ConnectEmailAccountDialog({
   const handleConnectGmail = async (hint?: string) => {
     setBusyAction("gmail");
     try {
-      const res = await onConnectGmailOAuth(`${window.location.origin}/inbox`, hint || quickEmail.trim() || undefined);
+      const res = await onConnectGmailOAuth(
+        `${window.location.origin}/inbox`,
+        hint || quickEmail.trim() || undefined,
+        googleStatus ? { oauthConfigured: googleStatus.configured } : undefined,
+      );
       if (res && res.mode === "popup") {
         toast.success("Gmail connected. Syncing your inbox…");
         resetAll();
@@ -355,7 +363,7 @@ export function ConnectEmailAccountDialog({
                       <AiBrandIcon brand="google" size={20} />
                     </span>
                     <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-5">
-                      1-click
+                      {googleStatus?.configured ? "OAuth 2.0" : "1-Click Google"}
                     </Badge>
                   </div>
                   <div>
@@ -364,7 +372,9 @@ export function ConnectEmailAccountDialog({
                       Gmail / Workspace
                     </p>
                     <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
-                      Sync Gmail, send replies, and link Google Calendar.
+                      {googleStatus?.configured
+                        ? "Offline auto-sync, direct replies & Google Calendar."
+                        : "Connect any Gmail or Workspace inbox in one click."}
                     </p>
                   </div>
                 </button>
@@ -395,6 +405,26 @@ export function ConnectEmailAccountDialog({
                   </div>
                 </button>
               </div>
+
+              {/* Quick helper for 24/7 Gmail App Password sync when server OAuth isn't enabled yet */}
+              {!googleStatus?.configured && (
+                <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/25 px-3 py-2 text-[11px]">
+                  <span className="text-muted-foreground">
+                    Need 24/7 background Gmail sync without re-authorizing?
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="gmail-app-password-shortcut"
+                    onClick={() => {
+                      const gmailImap = EMAIL_PROVIDER_PRESETS.find((p) => p.id === "gmail_imap");
+                      if (gmailImap) applyImapPreset(gmailImap);
+                    }}
+                    className="font-medium text-primary hover:underline shrink-0 cursor-pointer"
+                  >
+                    Use Gmail App Password
+                  </button>
+                </div>
+              )}
 
               <div className="relative flex items-center">
                 <div className="flex-1 border-t border-border/70" />
@@ -536,32 +566,52 @@ export function ConnectEmailAccountDialog({
                     id="connect-mail-admin-oauth"
                     className="mt-2 rounded-md border border-border/70 bg-muted/25 p-2.5 space-y-2 text-[11px]"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-foreground">
-                        <CheckCircle2
-                          className={cn(
-                            "h-3.5 w-3.5",
-                            googleStatus?.configured ? "text-success" : "text-primary",
-                          )}
-                        />
-                        Google OAuth:{" "}
-                        {googleStatus?.configured
-                          ? "Server OAuth active (offline refresh)"
-                          : "1-click Google Popup active (add GOOGLE_OAUTH_CLIENT_ID + SECRET for offline refresh)"}
-                      </span>
-                      {googleStatus?.redirectUri && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-foreground">
+                          <CheckCircle2
+                            className={cn(
+                              "h-3.5 w-3.5 shrink-0",
+                              googleStatus?.configured ? "text-success" : "text-primary",
+                            )}
+                          />
+                          Google OAuth:{" "}
+                          {googleStatus?.configured
+                            ? "Server OAuth active (offline refresh)"
+                            : "1-click Google Popup active (add GOOGLE_OAUTH_CLIENT_ID + SECRET for offline refresh)"}
+                        </span>
+                        {googleStatus?.redirectUri && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(googleStatus.redirectUri);
+                              toast.success("Google callback URI copied");
+                            }}
+                            className="inline-flex items-center gap-1 text-primary hover:underline shrink-0 cursor-pointer"
+                          >
+                            <Copy className="h-3 w-3" />
+                            Copy URI
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pl-5 text-[10px] text-muted-foreground">
+                        <span className="font-mono truncate">
+                          Branded callback: {window.location.origin}/api/google/oauth/callback
+                        </span>
                         <button
                           type="button"
                           onClick={() => {
-                            void navigator.clipboard?.writeText(googleStatus.redirectUri);
-                            toast.success("Google callback URI copied");
+                            void navigator.clipboard?.writeText(
+                              `${window.location.origin}/api/google/oauth/callback`,
+                            );
+                            toast.success("Branded Google callback URI copied");
                           }}
                           className="inline-flex items-center gap-1 text-primary hover:underline shrink-0 cursor-pointer"
                         >
                           <Copy className="h-3 w-3" />
-                          Copy URI
+                          Copy
                         </button>
-                      )}
+                      </div>
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-foreground">

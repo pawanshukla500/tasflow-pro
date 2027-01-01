@@ -34,12 +34,43 @@ export interface EmailAccount {
   smtp_host: string | null;
   smtp_port: number | null;
   smtp_secure: boolean | null;
+  expires_at?: string | null;
   sync_enabled: boolean;
   last_synced_at: string | null;
   last_error: string | null;
   synced_count: number;
   created_at: string;
   updated_at: string;
+}
+
+export const GMAIL_REAUTH_CODE = "GMAIL_REAUTH_REQUIRED";
+
+export function isGmailReauthRequiredError(errOrMessage: unknown): boolean {
+  if (!errOrMessage) return false;
+  if (typeof errOrMessage === "object" && "code" in errOrMessage) {
+    if ((errOrMessage as { code?: string }).code === GMAIL_REAUTH_CODE) return true;
+  }
+  const msg =
+    typeof errOrMessage === "string"
+      ? errOrMessage
+      : errOrMessage instanceof Error
+        ? errOrMessage.message
+        : "";
+  return /gmail session expired|gmail authorization expired|reconnect gmail|gmail access token was rejected|gmail send permission|invalid_grant/i.test(
+    msg,
+  );
+}
+
+/** True when a connected Gmail account's token has expired/errored and needs a 1-click reconnect. */
+export function needsGmailReconnect(account: EmailAccount): boolean {
+  if (account.provider !== "gmail_oauth") return false;
+  if (account.status === "error" || account.status === "disconnected") return true;
+  if (isGmailReauthRequiredError(account.last_error)) return true;
+  if (account.auth_mode === "firebase_popup" && account.expires_at) {
+    const exp = new Date(account.expires_at).getTime();
+    if (Number.isFinite(exp) && exp < Date.now() + 60_000) return true;
+  }
+  return false;
 }
 
 export interface InboxEmail {
@@ -589,9 +620,9 @@ function makePreviewEmailsForAccount(account: EmailAccount, userId: string): Inb
 }
 
 const ACCOUNT_SAFE_COLUMNS =
-  "id, user_id, organization_id, provider, auth_mode, email_address, display_name, status, scope, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, sync_enabled, last_synced_at, last_error, synced_count, created_at, updated_at";
+  "id, user_id, organization_id, provider, auth_mode, email_address, display_name, status, scope, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, expires_at, sync_enabled, last_synced_at, last_error, synced_count, created_at, updated_at";
 const ACCOUNT_SAFE_COLUMNS_LEGACY =
-  "id, user_id, organization_id, provider, email_address, display_name, status, scope, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, sync_enabled, last_synced_at, last_error, synced_count, created_at, updated_at";
+  "id, user_id, organization_id, provider, email_address, display_name, status, scope, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, expires_at, sync_enabled, last_synced_at, last_error, synced_count, created_at, updated_at";
 
 export async function listEmailAccounts(): Promise<{
   accounts: EmailAccount[];
@@ -700,23 +731,41 @@ export async function startOutlookAccountOAuth(
   window.location.href = data.authUrl;
 }
 
+export interface StartGmailConnectOptions {
+  /** Preloaded OAuth readiness so popup mode opens synchronously inside the click gesture (never blocked). */
+  oauthConfigured?: boolean;
+  /** True when re-authorizing an already connected Gmail address. */
+  isReconnect?: boolean;
+}
+
 /**
  * Asana / Monday.com-style 1-click Gmail connection:
  * - Uses full server-side Google OAuth 2.0 (offline refresh token) when server secrets are configured.
- * - Automatically falls back to the isolated 1-click Google Popup (`GoogleAuthProvider` with Gmail
- *   scopes) and stores the verified Gmail token server-side so ANY user can connect Gmail immediately.
+ * - Automatically uses the synchronous, isolated 1-click Google Popup (`GoogleAuthProvider` with Gmail
+ *   scopes) and stores the verified Gmail token server-side so ANY user can connect Gmail immediately
+ *   without triggering browser popup blockers.
  */
 export async function startGmailAccountOAuth(
   redirectTo = `${window.location.origin}/inbox`,
   loginHint?: string,
+  options?: StartGmailConnectOptions,
 ): Promise<{ mode: "redirect" | "popup"; account?: EmailAccount }> {
-  const status = await getGoogleOAuthStatus();
-  if (status.configured) {
+  let serverOAuthConfigured = options?.oauthConfigured;
+  if (typeof serverOAuthConfigured !== "boolean") {
+    const status = await getGoogleOAuthStatus();
+    serverOAuthConfigured = status.configured;
+  }
+
+  if (serverOAuthConfigured) {
     await connectGoogle(redirectTo, "workspace", loginHint);
     return { mode: "redirect" };
   }
 
-  const popup = await firebaseRequestGmailAccessToken({ loginHint });
+  // Fires synchronously on the click tick when `oauthConfigured: false` was preloaded!
+  const popup = await firebaseRequestGmailAccessToken({
+    loginHint,
+    isReconnect: options?.isReconnect,
+  });
   const res = await invokeEdgeFunction<{ account: EmailAccount }>("email-account-connect", {
     body: {
       action: "connect_gmail_token",
@@ -824,14 +873,26 @@ export async function syncEmailAccounts(
 ): Promise<{
   synced: number;
   tasksCreated?: number;
-  accounts: Array<{ accountId: string; email: string; synced: number; error?: string }>;
+  accounts: Array<{
+    accountId: string;
+    email: string;
+    synced: number;
+    error?: string;
+    errorCode?: string;
+  }>;
   backendMode: EmailBackendMode;
 }> {
   try {
     const res = await invokeEdgeFunction<{
       synced: number;
       tasksCreated?: number;
-      accounts: Array<{ accountId: string; email: string; synced: number; error?: string }>;
+      accounts: Array<{
+        accountId: string;
+        email: string;
+        synced: number;
+        error?: string;
+        errorCode?: string;
+      }>;
     }>("email-sync", {
       body: accountId ? { accountId } : {},
     });
@@ -934,6 +995,23 @@ export async function updateInboxEmailFlags(
 
   const { error } = await db.from("inbox_emails").update(patch).eq("id", emailId);
   if (error) throw error;
+
+  // Best-effort two-way Gmail label sync (read/unread, starred, archive) without blocking the UI.
+  if (
+    typeof patch.is_read === "boolean" ||
+    typeof patch.is_starred === "boolean" ||
+    typeof patch.is_archived === "boolean"
+  ) {
+    void invokeEdgeFunction("email-account-connect", {
+      body: {
+        action: "sync_gmail_flags",
+        emailId,
+        ...(typeof patch.is_read === "boolean" ? { is_read: patch.is_read } : {}),
+        ...(typeof patch.is_starred === "boolean" ? { is_starred: patch.is_starred } : {}),
+        ...(typeof patch.is_archived === "boolean" ? { is_archived: patch.is_archived } : {}),
+      },
+    }).catch(() => {});
+  }
 }
 
 export async function markAllInboxEmailsRead(
@@ -954,15 +1032,36 @@ export async function markAllInboxEmailsRead(
   if (error) throw error;
 }
 
+export interface ReplyEmailOptions {
+  cc?: string;
+  replyAll?: boolean;
+}
+
 export async function sendEmailReply(
   email: InboxEmail,
   replyBody: string,
   backendMode: EmailBackendMode,
+  options?: ReplyEmailOptions,
 ): Promise<InboxEmail | null> {
   if (backendMode === "local_preview") {
     const now = new Date().toISOString();
     const accounts = readLocalStore<EmailAccount>(LOCAL_ACCOUNTS_KEY);
     const acc = accounts.find((a) => a.id === email.account_id);
+    const ownEmail = (acc?.email_address || "").toLowerCase();
+    const ccSet = new Set<string>(
+      (options?.cc || "")
+        .split(/[,;]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    if (options?.replyAll) {
+      for (const p of [...email.to_addresses, ...email.cc_addresses]) {
+        const addr = p.email.trim().toLowerCase();
+        if (addr && addr !== ownEmail && addr !== email.sender_email.toLowerCase()) {
+          ccSet.add(addr);
+        }
+      }
+    }
     const sent: InboxEmail = {
       id: crypto.randomUUID(),
       user_id: email.user_id,
@@ -975,7 +1074,7 @@ export async function sendEmailReply(
       sender_name: acc?.display_name || "You",
       sender_email: acc?.email_address || "you@workspace.local",
       to_addresses: [{ name: email.sender_name, email: email.sender_email }],
-      cc_addresses: [],
+      cc_addresses: Array.from(ccSet).map((addr) => ({ name: null, email: addr })),
       snippet: replyBody.slice(0, 220),
       body_text: replyBody,
       body_html: null,
@@ -996,7 +1095,13 @@ export async function sendEmailReply(
   }
 
   const res = await invokeEdgeFunction<{ sent: boolean; email?: InboxEmail }>("email-send-reply", {
-    body: { action: "reply", emailId: email.id, body: replyBody },
+    body: {
+      action: "reply",
+      emailId: email.id,
+      body: replyBody,
+      ...(options?.cc ? { cc: options.cc } : {}),
+      ...(options?.replyAll ? { replyAll: true } : {}),
+    },
   });
   return res.email ?? null;
 }
