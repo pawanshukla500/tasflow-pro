@@ -378,6 +378,11 @@ export function SecondarySidebar({
                       <button
                         key={acc.id}
                         type="button"
+                        aria-label={
+                          reconnectNeeded
+                            ? `${acc.email_address} — Gmail session expired; open Inbox to reconnect`
+                            : acc.email_address
+                        }
                         title={
                           reconnectNeeded
                             ? `${acc.email_address} — Gmail session expired (click to open Inbox and reconnect)`
@@ -394,7 +399,10 @@ export function SecondarySidebar({
                         }}
                         className={navItemClass(active)}
                       >
-                        <span className={cn("h-2 w-2 rounded-full shrink-0", statusColor)} />
+                        <span
+                          aria-hidden="true"
+                          className={cn("h-2 w-2 rounded-full shrink-0", statusColor)}
+                        />
                         <span className="flex-1 truncate text-left text-xs">{acc.email_address}</span>
                         {accUnread > 0 && (
                           <span className="text-[10px] font-mono-num text-muted-foreground">{accUnread}</span>

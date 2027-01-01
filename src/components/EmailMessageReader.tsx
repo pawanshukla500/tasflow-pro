@@ -314,16 +314,17 @@ export function EmailMessageReader({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {email.linked_task_id ? (
             <Button
               variant="outline"
               size="sm"
-              className="h-8 text-xs text-success border-success/30 bg-success/5 cursor-pointer"
+              className="h-8 px-2 sm:px-3 text-xs text-success border-success/30 bg-success/5 cursor-pointer"
+              aria-label="Open scheduled task"
               onClick={() => navigate(`/my-tasks?task=${email.linked_task_id}`)}
             >
-              <CheckSquare className="h-3.5 w-3.5 mr-1.5" />
-              Scheduled task
+              <CheckSquare className="h-3.5 w-3.5 sm:mr-1.5" />
+              <span className="hidden sm:inline">Scheduled task</span>
               <ExternalLink className="h-3 w-3 ml-1" />
             </Button>
           ) : (
@@ -331,12 +332,13 @@ export function EmailMessageReader({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-8 text-xs rounded-r-none border-r-0 cursor-pointer"
+                className="h-8 px-2 sm:px-3 text-xs rounded-r-none border-r-0 cursor-pointer"
                 data-testid="create-task-from-email"
+                aria-label="Schedule task from email"
                 onClick={() => onCreateTaskFromEmail(email)}
               >
-                <CalendarClock className="h-3.5 w-3.5 mr-1.5 text-primary" />
-                Schedule task
+                <CalendarClock className="h-3.5 w-3.5 sm:mr-1.5 text-primary" />
+                <span className="hidden sm:inline">Schedule task</span>
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -383,15 +385,16 @@ export function EmailMessageReader({
           )}
           <Button
             size="sm"
-            className="h-8 text-xs cursor-pointer"
+            className="h-8 px-2.5 sm:px-3 text-xs cursor-pointer"
             data-testid="toolbar-reply-btn"
+            aria-label="Reply to email"
             onClick={() => {
               setReplyAll(false);
               setReplyOpen(true);
             }}
           >
-            <Reply className="h-3.5 w-3.5 mr-1.5" />
-            Reply
+            <Reply className="h-3.5 w-3.5 sm:mr-1.5" />
+            <span className="hidden sm:inline">Reply</span>
           </Button>
         </div>
       </div>

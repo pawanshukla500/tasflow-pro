@@ -769,7 +769,14 @@ Deno.serve(async (req) => {
       query = query.eq("user_id", authedUserId);
       if (accountId) query = query.eq("id", accountId);
     } else {
-      query = query.order("last_synced_at", { ascending: true, nullsFirst: true }).limit(40);
+      // Exclude expired popup-only Gmail rows before LIMIT so they can never starve syncable accounts.
+      const refreshCutoffIso = new Date(Date.now() + 60_000).toISOString();
+      query = query
+        .or(
+          `provider.neq.gmail_oauth,refresh_token_ciphertext.not.is.null,expires_at.gt.${refreshCutoffIso}`,
+        )
+        .order("last_synced_at", { ascending: true, nullsFirst: true })
+        .limit(40);
     }
 
     const { data: accounts, error } = await query;

@@ -228,7 +228,7 @@ export function EmailIntegrationsHub({
     }
     if (needsGmailReconnect(acc)) {
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-medium text-warning">
+        <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-medium text-warning-ink">
           <AlertCircle className="h-3 w-3" />
           Reconnect Gmail
         </span>
