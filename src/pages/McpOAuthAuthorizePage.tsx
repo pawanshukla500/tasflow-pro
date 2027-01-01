@@ -97,6 +97,7 @@ export default function McpOAuthAuthorizePage() {
   const codeChallenge = searchParams.get("code_challenge") || "";
   const codeChallengeMethod = searchParams.get("code_challenge_method") || "S256";
   const state = searchParams.get("state") || "";
+  const resource = searchParams.get("resource") || "";
   const isPreview = searchParams.get("preview") === "1";
 
   const scopes = useMemo(() => {
@@ -137,6 +138,7 @@ export default function McpOAuthAuthorizePage() {
         code_challenge_method: codeChallengeMethod,
         state,
         scope: scopes.join(" "),
+        ...(resource ? { resource } : {}),
       });
       if (!isAllowedOAuthRedirect(res.redirect_url)) {
         throw new Error("Received an unsafe OAuth redirect URL.");

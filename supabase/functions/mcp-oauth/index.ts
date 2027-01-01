@@ -1,13 +1,13 @@
 // TaskFlow Pro MCP OAuth 2.1 Authorization Server
 // Implements:
-//  - RFC 9728 Protected Resource Metadata (/.well-known/oauth-protected-resource)
-//  - RFC 8414 Authorization Server Metadata (/.well-known/oauth-authorization-server)
-//  - RFC 7591 Dynamic Client Registration (/register)
+//  - RFC 9728 Protected Resource Metadata (/.well-known/oauth-protected-resource[/mcp])
+//  - RFC 8414 Authorization Server Metadata (/.well-known/oauth-authorization-server & /.well-known/openid-configuration)
+//  - RFC 7591 Dynamic Client Registration (/register — public PKCE & confidential client_secret_post/basic)
 //  - RFC 7636 PKCE S256 Authorization Code + Refresh Token exchange (/approve, /token, /revoke)
+//  - RFC 8707 Resource Indicators (resource=https://task.youthnic.shop/mcp)
 //
-// Enables ChatGPT, Claude (Claude.ai / Claude Desktop Connectors), and Grok to
-// connect to TaskFlow Pro's MCP server using standard OAuth 2.1 + PKCE, while
-// coding agents (Cursor, Claude Code, Antigravity, Codex) use Personal Access Tokens.
+// Enables ChatGPT, Claude, Grok, Hermes Agent, OpenBot, and any MCP OAuth 2.1 client
+// to connect smoothly while coding agents and custom bots can also use Bearer PATs.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { hashToken, OAUTH_PREFIX } from "../_shared/mcp-auth.ts";
@@ -27,10 +27,27 @@ const DEFAULT_SCOPES = [
   "workflows:write",
 ];
 
+// Standard OAuth/OIDC scopes frequently sent by ChatGPT / Claude / generic OAuth clients.
+const PASSTHROUGH_STANDARD_SCOPES = new Set([
+  "openid",
+  "profile",
+  "email",
+  "offline_access",
+  "mcp",
+  "mcp:tools",
+]);
+
+const SUPPORTED_AUTH_METHODS = new Set([
+  "none",
+  "client_secret_post",
+  "client_secret_basic",
+]);
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, mcp-protocol-version",
 };
 
 function json(body: unknown, status = 200) {
@@ -51,6 +68,15 @@ function randomSecret(prefix: string, bytesLen = 32): string {
   crypto.getRandomValues(bytes);
   const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
   return `${prefix}${hex}`;
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 function detectProviderHint(clientName: string, redirectUris: string[]): "chatgpt" | "claude" | "grok" | "custom" {
@@ -77,12 +103,104 @@ function isAllowedRedirectUri(uri: string): boolean {
   }
 }
 
+/**
+ * Normalize requested OAuth scopes:
+ * - Accepts TaskFlow scopes + standard OIDC/offline scopes (openid, profile, email, offline_access, mcp).
+ * - Rejects unknown/unrecognized custom scopes.
+ * - If empty or only OIDC/offline scopes are requested, grants DEFAULT_SCOPES so MCP tools work cleanly.
+ */
+function normalizeRequestedScopes(
+  rawScope: string,
+  allowedTaskflowScopes: Set<string>,
+): { ok: true; scope: string } | { ok: false; invalid: string[] } {
+  const tokens = rawScope
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (tokens.length === 0) {
+    return { ok: true, scope: [...allowedTaskflowScopes].join(" ") };
+  }
+
+  const invalid = tokens.filter(
+    (s) => !allowedTaskflowScopes.has(s) && !PASSTHROUGH_STANDARD_SCOPES.has(s),
+  );
+  if (invalid.length > 0) {
+    return { ok: false, invalid };
+  }
+
+  const matchedTaskflow = tokens.filter((s) => allowedTaskflowScopes.has(s));
+  const finalScopes =
+    matchedTaskflow.length > 0 ? Array.from(new Set(matchedTaskflow)) : [...allowedTaskflowScopes];
+  return { ok: true, scope: finalScopes.join(" ") };
+}
+
+function isAllowedResource(rawResource: unknown, expectedMcpResource: string): boolean {
+  const res = String(rawResource || "").trim().replace(/\/$/, "");
+  if (!res) return true;
+  const normalizedExpected = expectedMcpResource.replace(/\/$/, "");
+  const normalizedOrigin = APP_URL.replace(/\/$/, "");
+  return res === normalizedExpected || res === normalizedOrigin;
+}
+
 async function pkceS256(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   const bytes = new Uint8Array(digest);
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function extractClientCredentials(
+  req: Request,
+  body: Record<string, unknown>,
+): { clientId: string; clientSecret: string } {
+  let clientId = String(body.client_id || "").trim();
+  let clientSecret = String(body.client_secret || "").trim();
+
+  const auth = req.headers.get("Authorization") || "";
+  if (auth.startsWith("Basic ")) {
+    try {
+      const decoded = atob(auth.slice(6).trim());
+      const colon = decoded.indexOf(":");
+      if (colon >= 0) {
+        const basicId = decodeURIComponent(decoded.slice(0, colon));
+        const basicSecret = decodeURIComponent(decoded.slice(colon + 1));
+        if (!clientId) clientId = basicId;
+        if (!clientSecret) clientSecret = basicSecret;
+      }
+    } catch {
+      /* ignore malformed basic header */
+    }
+  }
+  return { clientId, clientSecret };
+}
+
+async function verifyConfidentialClientIfRequired(
+  admin: ReturnType<typeof adminClient>,
+  clientId: string,
+  clientSecret: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: client, error } = await admin
+    .from("mcp_oauth_clients")
+    .select("client_secret_hash")
+    .eq("client_id", clientId)
+    .maybeSingle();
+
+  if (error || !client) {
+    return { ok: false, error: "Invalid or unknown OAuth client." };
+  }
+
+  const storedHash = client.client_secret_hash ? String(client.client_secret_hash) : "";
+  if (!storedHash) return { ok: true };
+  if (!clientSecret) {
+    return { ok: false, error: "client_secret is required for this OAuth client." };
+  }
+  const providedHash = await hashToken(clientSecret);
+  if (!timingSafeEqualHex(storedHash, providedHash)) {
+    return { ok: false, error: "Invalid client_secret." };
+  }
+  return { ok: true };
 }
 
 async function parseRequestBody(req: Request): Promise<Record<string, unknown>> {
@@ -101,18 +219,14 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   const url = new URL(req.url);
-  // Supabase Edge path looks like /functions/v1/mcp-oauth/<subpath> or /mcp-oauth/<subpath>
   const idx = url.pathname.indexOf("/mcp-oauth");
   const subPath = idx >= 0 ? url.pathname.slice(idx + "/mcp-oauth".length) || "/" : url.pathname;
   const endpointParam = url.searchParams.get("endpoint") || "";
 
-  // RFC 8414 §3.1: host-only issuer (no path component) resolves cleanly to
-  // `${APP_URL}/.well-known/oauth-authorization-server` served by the app origin (nginx),
-  // while `/mcp` and `/oauth/{register,token,approve,revoke}` proxy cleanly from the branded domain.
   const issuer = APP_URL;
   const mcpResource = `${APP_URL}/mcp`;
 
-  // 1. RFC 9728 Protected Resource Metadata (supports both root and /mcp path-inserted lookup)
+  // 1. RFC 9728 Protected Resource Metadata (root and /mcp path-inserted)
   if (
     req.method === "GET" &&
     (subPath === "/.well-known/oauth-protected-resource" ||
@@ -129,10 +243,13 @@ Deno.serve(async (req) => {
     });
   }
 
-  // 2. RFC 8414 Authorization Server Metadata (also mirrored at `${APP_URL}/.well-known/oauth-authorization-server`)
+  // 2. RFC 8414 Authorization Server Metadata (and OIDC discovery mirror)
   if (
     req.method === "GET" &&
     (subPath === "/.well-known/oauth-authorization-server" ||
+      subPath === "/.well-known/oauth-authorization-server/mcp" ||
+      subPath === "/.well-known/openid-configuration" ||
+      subPath === "/.well-known/openid-configuration/mcp" ||
       subPath === "/" ||
       endpointParam === "metadata")
   ) {
@@ -146,66 +263,97 @@ Deno.serve(async (req) => {
       response_modes_supported: ["query"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
-      token_endpoint_auth_methods_supported: ["none"],
+      token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
       scopes_supported: DEFAULT_SCOPES,
       service_documentation: `${APP_URL}/integrations`,
     });
   }
 
-  // 3. RFC 7591 Dynamic Client Registration (used by ChatGPT, Claude, Grok MCP Connectors)
+  // 3. RFC 7591 Dynamic Client Registration (ChatGPT, Claude, Grok, Hermes, OpenBot, Custom Bots)
   if (req.method === "POST" && subPath === "/register") {
     const body = await parseRequestBody(req);
     const clientName = String(body.client_name || "MCP OAuth Client").trim().slice(0, 100);
     const rawUris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : [];
     const redirectUris = rawUris.filter(isAllowedRedirectUri);
-    if (redirectUris.length === 0) {
-      return json({ error: "invalid_redirect_uri", error_description: "At least one valid HTTPS or localhost redirect_uri is required." }, 400);
-    }
 
-    const clientId = randomSecret("tfp_cli_", 16);
-    const providerHint = detectProviderHint(clientName, redirectUris);
-    const rawScope = String(body.scope || "").trim();
-    const requestedScopes = rawScope
-      ? rawScope
-          .split(/[\s,]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : [...DEFAULT_SCOPES];
-    const invalidScopes = requestedScopes.filter((s) => !DEFAULT_SCOPES.includes(s));
-    if (requestedScopes.length === 0 || invalidScopes.length > 0) {
+    if (redirectUris.length === 0) {
       return json(
         {
-          error: "invalid_scope",
-          error_description:
-            invalidScopes.length > 0
-              ? `Unsupported OAuth scope(s): ${invalidScopes.join(", ")}`
-              : "At least one supported OAuth scope is required.",
+          error: "invalid_redirect_uri",
+          error_description: "At least one valid HTTPS or localhost redirect_uri is required.",
         },
         400,
       );
     }
-    const scope = Array.from(new Set(requestedScopes)).join(" ");
+
+    const requestedAuthMethod = String(body.token_endpoint_auth_method || "none").trim();
+    const authMethod = SUPPORTED_AUTH_METHODS.has(requestedAuthMethod)
+      ? requestedAuthMethod
+      : "none";
+
+    const scopeCheck = normalizeRequestedScopes(
+      String(body.scope || ""),
+      new Set(DEFAULT_SCOPES),
+    );
+    if (!scopeCheck.ok) {
+      return json(
+        {
+          error: "invalid_scope",
+          error_description: `Unsupported OAuth scope(s): ${scopeCheck.invalid.join(", ")}`,
+        },
+        400,
+      );
+    }
+
+    const clientId = randomSecret("tfp_cli_", 16);
+    const providerHint = detectProviderHint(clientName, redirectUris);
+    const rawClientSecret = authMethod === "none" ? null : randomSecret("tfp_sec_", 24);
+    const clientSecretHash = rawClientSecret ? await hashToken(rawClientSecret) : null;
     const admin = adminClient();
 
-    const { error } = await admin.from("mcp_oauth_clients").insert({
+    const fullRow = {
       client_id: clientId,
+      client_secret_hash: clientSecretHash,
       client_name: clientName,
       provider_hint: providerHint,
       redirect_uris: redirectUris,
       grant_types: ["authorization_code", "refresh_token"],
-      scope,
-    });
+      scope: scopeCheck.scope,
+      token_endpoint_auth_method: authMethod,
+    };
+
+    let { error } = await admin.from("mcp_oauth_clients").insert(fullRow);
+    // Graceful fallback only for optional non-secret columns during transient schema cache lag;
+    // never silently drop client_secret_hash for a confidential client.
+    if (error && /token_endpoint_auth_method|client_secret_hash|schema cache/i.test(error.message)) {
+      if (rawClientSecret && /client_secret_hash/i.test(error.message)) {
+        return json({ error: "server_error", error_description: error.message }, 500);
+      }
+      const compatRow: Record<string, unknown> = {
+        client_id: clientId,
+        client_name: clientName,
+        provider_hint: providerHint,
+        redirect_uris: redirectUris,
+        grant_types: ["authorization_code", "refresh_token"],
+        scope: scopeCheck.scope,
+      };
+      if (clientSecretHash) compatRow.client_secret_hash = clientSecretHash;
+      ({ error } = await admin.from("mcp_oauth_clients").insert(compatRow));
+    }
     if (error) return json({ error: "server_error", error_description: error.message }, 500);
 
     return json(
       {
         client_id: clientId,
+        ...(rawClientSecret
+          ? { client_secret: rawClientSecret, client_secret_expires_at: 0 }
+          : {}),
         client_name: clientName,
         redirect_uris: redirectUris,
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
-        token_endpoint_auth_method: "none",
-        scope,
+        token_endpoint_auth_method: authMethod,
+        scope: scopeCheck.scope,
         client_id_issued_at: Math.floor(Date.now() / 1000),
       },
       201,
@@ -219,7 +367,9 @@ Deno.serve(async (req) => {
       return json({ error: "unauthorized", error_description: "Sign in to approve OAuth access." }, 401);
     }
     const admin = adminClient();
-    const { data: userData, error: authErr } = await admin.auth.getUser(authHeader.replace(/^Bearer\s+/i, ""));
+    const { data: userData, error: authErr } = await admin.auth.getUser(
+      authHeader.replace(/^Bearer\s+/i, ""),
+    );
     if (authErr || !userData?.user) {
       return json({ error: "unauthorized", error_description: "Invalid user session." }, 401);
     }
@@ -230,16 +380,27 @@ Deno.serve(async (req) => {
     const codeChallenge = String(body.code_challenge || "").trim();
     const codeChallengeMethod = String(body.code_challenge_method || "S256").toUpperCase();
     const state = body.state ? String(body.state) : "";
-    const scope = String(body.scope || DEFAULT_SCOPES.join(" ")).trim();
+    const rawScope = String(body.scope || "").trim();
 
     if (!clientId || !redirectUri || !isAllowedRedirectUri(redirectUri)) {
-      return json({ error: "invalid_request", error_description: "Valid client_id and redirect_uri are required." }, 400);
+      return json(
+        { error: "invalid_request", error_description: "Valid client_id and redirect_uri are required." },
+        400,
+      );
+    }
+    if (!isAllowedResource(body.resource, mcpResource)) {
+      return json(
+        { error: "invalid_target", error_description: `Unsupported resource target. Expected ${mcpResource}.` },
+        400,
+      );
     }
     if (!codeChallenge || codeChallengeMethod !== "S256") {
-      return json({ error: "invalid_request", error_description: "PKCE code_challenge with S256 is required." }, 400);
+      return json(
+        { error: "invalid_request", error_description: "PKCE code_challenge with S256 is required." },
+        400,
+      );
     }
 
-    // Require a dynamically registered OAuth client and exact redirect_uri match (RFC 6749 / OAuth 2.1).
     const { data: registered, error: regErr } = await admin
       .from("mcp_oauth_clients")
       .select("client_name, provider_hint, redirect_uris, scope")
@@ -263,31 +424,23 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Validate requested scope against both DEFAULT_SCOPES and the client's registered scopes.
     const registeredScopes = new Set(
       String(registered.scope || DEFAULT_SCOPES.join(" "))
         .split(/[\s,]+/)
         .map((s) => s.trim())
         .filter((s) => DEFAULT_SCOPES.includes(s)),
     );
-    const requestedScopes = scope
-      .split(/[\s,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const invalidScopes = requestedScopes.filter((s) => !registeredScopes.has(s));
-    if (requestedScopes.length === 0 || invalidScopes.length > 0) {
+    const allowedScopes = registeredScopes.size > 0 ? registeredScopes : new Set(DEFAULT_SCOPES);
+    const scopeCheck = normalizeRequestedScopes(rawScope, allowedScopes);
+    if (!scopeCheck.ok) {
       return json(
         {
           error: "invalid_scope",
-          error_description:
-            invalidScopes.length > 0
-              ? `Unsupported or unauthorized scope(s): ${invalidScopes.join(", ")}`
-              : "At least one valid OAuth scope is required.",
+          error_description: `Unsupported or unauthorized scope(s): ${scopeCheck.invalid.join(", ")}`,
         },
         400,
       );
     }
-    const validatedScope = Array.from(new Set(requestedScopes)).join(" ");
 
     const clientName = registered.client_name || String(body.client_name || clientId).slice(0, 100);
     const providerHint = registered.provider_hint || detectProviderHint(clientName, [redirectUri]);
@@ -310,7 +463,7 @@ Deno.serve(async (req) => {
       user_id: userData.user.id,
       organization_id: profile?.organization_id ?? null,
       redirect_uri: redirectUri,
-      scope: validatedScope,
+      scope: scopeCheck.scope,
       code_challenge: codeChallenge,
       code_challenge_method: "S256",
       expires_at: expiresAt,
@@ -328,11 +481,18 @@ Deno.serve(async (req) => {
   if (req.method === "POST" && subPath === "/token") {
     const body = await parseRequestBody(req);
     const grantType = String(body.grant_type || "");
+    const { clientId, clientSecret } = extractClientCredentials(req, body);
     const admin = adminClient();
+
+    if (!isAllowedResource(body.resource, mcpResource)) {
+      return json(
+        { error: "invalid_target", error_description: `Unsupported resource target. Expected ${mcpResource}.` },
+        400,
+      );
+    }
 
     if (grantType === "authorization_code") {
       const code = String(body.code || "").trim();
-      const clientId = String(body.client_id || "").trim();
       const redirectUri = String(body.redirect_uri || "").trim();
       const codeVerifier = String(body.code_verifier || "").trim();
 
@@ -346,6 +506,11 @@ Deno.serve(async (req) => {
         );
       }
 
+      const secretCheck = await verifyConfidentialClientIfRequired(admin, clientId, clientSecret);
+      if (!secretCheck.ok) {
+        return json({ error: "invalid_client", error_description: secretCheck.error }, 401);
+      }
+
       const codeHash = await hashToken(code);
       const { data: row, error } = await admin
         .from("mcp_oauth_codes")
@@ -355,7 +520,10 @@ Deno.serve(async (req) => {
         .maybeSingle();
 
       if (error || !row) {
-        return json({ error: "invalid_grant", error_description: "Authorization code is invalid or already used." }, 400);
+        return json(
+          { error: "invalid_grant", error_description: "Authorization code is invalid or already used." },
+          400,
+        );
       }
       if (new Date(row.expires_at).getTime() < Date.now()) {
         return json({ error: "invalid_grant", error_description: "Authorization code expired." }, 400);
@@ -369,10 +537,12 @@ Deno.serve(async (req) => {
 
       const computedChallenge = await pkceS256(codeVerifier);
       if (computedChallenge !== row.code_challenge) {
-        return json({ error: "invalid_grant", error_description: "PKCE code_verifier verification failed." }, 400);
+        return json(
+          { error: "invalid_grant", error_description: "PKCE code_verifier verification failed." },
+          400,
+        );
       }
 
-      // Atomically consume authorization code once (guard against concurrent double-exchange).
       const { data: consumedRows, error: consumeErr } = await admin
         .from("mcp_oauth_codes")
         .update({ consumed_at: new Date().toISOString() })
@@ -417,13 +587,18 @@ Deno.serve(async (req) => {
 
     if (grantType === "refresh_token") {
       const refresh = String(body.refresh_token || "").trim();
-      const clientId = String(body.client_id || "").trim();
       if (!refresh || !clientId) {
         return json(
           { error: "invalid_request", error_description: "refresh_token and client_id are required." },
           400,
         );
       }
+
+      const secretCheck = await verifyConfidentialClientIfRequired(admin, clientId, clientSecret);
+      if (!secretCheck.ok) {
+        return json({ error: "invalid_client", error_description: secretCheck.error }, 401);
+      }
+
       const refreshHash = await hashToken(refresh);
       const { data: existing, error } = await admin
         .from("mcp_oauth_tokens")
@@ -474,7 +649,10 @@ Deno.serve(async (req) => {
       });
     }
 
-    return json({ error: "unsupported_grant_type", error_description: `Unsupported grant_type: ${grantType}` }, 400);
+    return json(
+      { error: "unsupported_grant_type", error_description: `Unsupported grant_type: ${grantType}` },
+      400,
+    );
   }
 
   // 6. Token Revocation (/revoke)

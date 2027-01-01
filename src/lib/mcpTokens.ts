@@ -469,6 +469,7 @@ export async function approveMcpOAuthConsent(params: {
   code_challenge_method?: string;
   state?: string;
   scope?: string;
+  resource?: string;
 }): Promise<{ code: string; redirect_url: string }> {
   const { data: sessionData } = await supabase.auth.getSession();
   const jwt = sessionData?.session?.access_token;

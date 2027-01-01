@@ -105,6 +105,8 @@ describe("Branded HTTPS /mcp proxy & OAuth 2.1 metadata wiring", () => {
     expect(nginx).toContain("location = /oauth/revoke");
     expect(nginx).toContain("location = /.well-known/oauth-protected-resource/mcp");
     expect(nginx).toContain("location = /.well-known/oauth-authorization-server");
+    expect(nginx).toContain("location = /.well-known/openid-configuration");
+    expect(nginx).toContain("location ^~ /.well-known/");
 
     expect(dockerfile).toContain("COPY nginx.conf /etc/nginx/default.conf.template");
     expect(dockerfile).toContain(
@@ -121,8 +123,10 @@ describe("Branded HTTPS /mcp proxy & OAuth 2.1 metadata wiring", () => {
     expect(protectedRes).toContain('"resource": "${OAUTH_APP_URL}/mcp"');
     expect(authServer).toContain('"token_endpoint": "${OAUTH_APP_URL}/oauth/token"');
     expect(authServer).toContain('"registration_endpoint": "${OAUTH_APP_URL}/oauth/register"');
-    expect(authServer).toContain('"token_endpoint_auth_methods_supported": ["none"]');
+    expect(authServer).toContain('"none"');
+    expect(authServer).toContain('"client_secret_post"');
     expect(deployScript).toContain("mcp-oauth");
+    expect(deployScript).toContain("20270101140000_reconcile_mcp_oauth_schema.sql");
   });
 
   it("has zero missing relative exports across mcp-server and mcp-oauth edge functions", () => {
