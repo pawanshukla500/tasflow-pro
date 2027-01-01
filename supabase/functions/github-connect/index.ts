@@ -380,13 +380,19 @@ Deno.serve(async (req) => {
       const pr = await fetchGitHubPullRequest(parsed.owner, parsed.repo, parsed.prNumber, token);
       const prState = normalizeGitHubPrState(pr);
 
-      let matchedRepoQ = admin
-        .from("project_github_repos")
-        .select("id")
-        .eq("repo_owner", canonicalOwner)
-        .eq("repo_name", canonicalRepo);
-      if (targetOrgId) matchedRepoQ = matchedRepoQ.eq("organization_id", targetOrgId);
-      const { data: matchedRepo } = await matchedRepoQ.maybeSingle();
+      let matchedRepoId: string | null = null;
+      if (task.project_id) {
+        let matchedRepoQ = admin
+          .from("project_github_repos")
+          .select("id")
+          .eq("project_id", task.project_id)
+          .eq("repo_owner", canonicalOwner)
+          .eq("repo_name", canonicalRepo);
+        if (targetOrgId) matchedRepoQ = matchedRepoQ.eq("organization_id", targetOrgId);
+        else matchedRepoQ = matchedRepoQ.is("organization_id", null);
+        const { data: matchedRepo } = await matchedRepoQ.maybeSingle();
+        matchedRepoId = matchedRepo?.id ? String(matchedRepo.id) : null;
+      }
 
       const { data: link, error: upErr } = await admin
         .from("task_github_prs")
@@ -395,7 +401,7 @@ Deno.serve(async (req) => {
             organization_id: targetOrgId,
             project_id: task.project_id ?? null,
             task_id: task.id,
-            repo_id: matchedRepo?.id ?? null,
+            repo_id: matchedRepoId,
             repo_full_name: canonicalFullName,
             pr_number: pr.number,
             pr_title: String(pr.title || `PR #${pr.number}`),
