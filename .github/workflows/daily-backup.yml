@@ -1,0 +1,70 @@
+# Independent off-platform safety schedule for TaskFlow Pro daily verified backups
+# Runs every day at 12:00 AM IST (Asia/Kolkata = UTC+05:30 -> 18:30 UTC), plus manual dispatch.
+# Primary schedule also runs inside Supabase pg_cron (`daily-verified-backup-midnight-ist`).
+
+name: Daily Verified Backup (12:00 AM IST)
+
+on:
+  schedule:
+    - cron: "30 18 * * *"
+  workflow_dispatch:
+    inputs:
+      run_restore_drill:
+        description: "Also run isolated test-environment restore verification after backup"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  daily-backup-and-verify:
+    name: Backup Firebase + Postgres & Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Trigger verified backup to private Firebase Storage bucket
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://nekdjoquirhecmejuoba.supabase.co' }}
+          INTERNAL_CRON_KEY: ${{ secrets.INTERNAL_CRON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          KEY="${INTERNAL_CRON_KEY:-$SUPABASE_SERVICE_ROLE_KEY}"
+          if [ -z "$KEY" ]; then
+            echo "::error::Neither INTERNAL_CRON_KEY nor SUPABASE_SERVICE_ROLE_KEY is configured in GitHub Actions secrets; cannot trigger verified backup."
+            exit 1
+          fi
+          curl -fsS -X POST "${SUPABASE_URL}/functions/v1/run-daily-backup" \
+            -H "Authorization: Bearer ${KEY}" \
+            -H "x-internal-service-key: ${KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"action":"backup","trigger_source":"github_actions_midnight_ist","skip_if_verified_today":true}' | tee backup_result.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('backup_result.json','utf8')); if(!r.ok){console.error('Backup failed:',r); process.exit(1);}"
+
+      - name: Verify restore in isolated test store
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_restore_drill != false }}
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://nekdjoquirhecmejuoba.supabase.co' }}
+          INTERNAL_CRON_KEY: ${{ secrets.INTERNAL_CRON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          KEY="${INTERNAL_CRON_KEY:-$SUPABASE_SERVICE_ROLE_KEY}"
+          if [ -z "$KEY" ]; then
+            echo "::error::Missing backup credentials for restore verification."
+            exit 1
+          fi
+          curl -fsS -X POST "${SUPABASE_URL}/functions/v1/run-daily-backup" \
+            -H "Authorization: Bearer ${KEY}" \
+            -H "x-internal-service-key: ${KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"action":"verify_restore"}' | tee restore_result.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('restore_result.json','utf8')); if(!r.ok){console.error('Restore verification failed:',r); process.exit(1);}"

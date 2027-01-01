@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { BarChart3, Mail, Plug, RefreshCw } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { BarChart3, HardDrive, Mail, Plug, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AiBrandIcon } from "@/components/AiBrandIcon";
+import { BackupStatusPanel } from "@/components/BackupStatusPanel";
 import { EmailIntegrationsHub } from "@/components/EmailIntegrationsHub";
 import { EmailReportPreview } from "@/components/EmailReportPreview";
 import { McpTokensPanel } from "@/components/McpTokensPanel";
+import { GitHubMarkIcon, ProjectGitHubSummaryPill } from "@/components/github/GitHubIcons";
+import { ProjectGitHubDialog } from "@/components/github/ProjectGitHubDialog";
+import { useProjects } from "@/hooks/useProjects";
+import { useProjectGitHubRepos, useTaskGitHubPrs } from "@/hooks/useGitHubPrs";
+import { deriveProjectIdentifier } from "@/lib/hulyTracker";
+import type { ProjectRow } from "@/lib/projects";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWorkspaceNav } from "@/contexts/WorkspaceNavContext";
 import {
@@ -18,20 +25,31 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
-type IntegrationSection = "mcp" | "email" | "reports";
+type IntegrationSection = "mcp" | "github" | "backups" | "email" | "reports";
 
 /**
  * Dedicated MCP & Integrations workspace page promoted onto the primary sidebar.
  * Hosts ChatGPT / Claude / Grok OAuth 2.1 + Coding Agent Bearer PAT setup,
+ * GitHub repository & PR linking, Firebase & daily verified 12:00 AM IST backups,
  * Gmail / IMAP email inbox & Google Calendar sync, and date-wise email report previews.
  */
 export default function IntegrationsPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const { emailInbox, openConnectEmail } = useWorkspaceNav();
+  const { projects } = useProjects();
+  const { reposByProjectId, refetch: refetchGitHubRepos } = useProjectGitHubRepos();
+  const { prStatsByProjectId, invalidate: invalidateGitHubPrs } = useTaskGitHubPrs();
+  const [manageGitHubProject, setManageGitHubProject] = useState<ProjectRow | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const rawSection = searchParams.get("section");
   const section: IntegrationSection =
-    rawSection === "email" || rawSection === "reports" ? rawSection : "mcp";
+    rawSection === "email" ||
+    rawSection === "reports" ||
+    rawSection === "github" ||
+    rawSection === "backups"
+      ? rawSection
+      : "mcp";
 
   const [googleConnection, setGoogleConnection] = useState<GoogleConnection | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -154,13 +172,14 @@ export default function IntegrationsPage() {
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <div className="inline-flex items-center rounded-md border border-border bg-background/60 p-0.5">
+        <div className="flex items-center gap-1.5 flex-wrap max-w-full min-w-0">
+          <div className="inline-flex max-w-full min-w-0 items-center rounded-md border border-border bg-background/60 p-0.5 overflow-x-auto">
             <button
               type="button"
+              aria-pressed={section === "mcp"}
               onClick={() => setSection("mcp")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors",
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",
                 section === "mcp"
                   ? "bg-muted text-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -171,9 +190,38 @@ export default function IntegrationsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={section === "github"}
+              onClick={() => setSection("github")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",
+                section === "github"
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <GitHubMarkIcon className="h-3.5 w-3.5" />
+              <span>GitHub PRs</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={section === "backups"}
+              onClick={() => setSection("backups")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",
+                section === "backups"
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <HardDrive className="h-3.5 w-3.5" />
+              <span>Daily Backups</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={section === "email"}
               onClick={() => setSection("email")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors",
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",
                 section === "email"
                   ? "bg-muted text-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -184,9 +232,10 @@ export default function IntegrationsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={section === "reports"}
               onClick={() => setSection("reports")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors",
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",
                 section === "reports"
                   ? "bg-muted text-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -225,6 +274,79 @@ export default function IntegrationsPage() {
             </div>
           )}
 
+          {section === "github" && (
+            <div className="huly-panel p-5 space-y-4" data-testid="integrations-github-panel">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <GitHubMarkIcon className="h-4 w-4 text-foreground" />
+                  <h2 className="text-[15px] font-semibold text-foreground tracking-tight">
+                    GitHub Repositories & Pull Requests
+                  </h2>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
+                  Connect one or more GitHub repositories to each TaskFlow project. Existing and
+                  future PRs referencing a TaskFlow ID in the PR title, branch name, or description
+                  link automatically and stay in sync via webhook + 15-minute reconciliation.
+                </p>
+              </div>
+
+              {projects.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-4">
+                  Create a project first to connect GitHub repositories.
+                </p>
+              ) : (
+                <div className="divide-y divide-border/60 rounded-lg border border-border/75">
+                  {projects.map((project) => {
+                    const repos = reposByProjectId.get(project.id) || [];
+                    const stats = prStatsByProjectId.get(project.id);
+                    const identifier = deriveProjectIdentifier(project.name, project.identifier);
+                    return (
+                      <div
+                        key={project.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-muted/25"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="huly-mono-key">{identifier}</span>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/projects/${project.id}?view=board`)}
+                              className="text-xs font-semibold text-foreground hover:text-primary hover:underline cursor-pointer"
+                            >
+                              {project.name}
+                            </button>
+                            <ProjectGitHubSummaryPill repos={repos} prStats={stats} />
+                          </div>
+                          {repos.length === 0 && (
+                            <p className="text-[11px] text-muted-foreground">
+                              No GitHub repository connected yet
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2.5 text-xs gap-1.5 cursor-pointer"
+                          onClick={() => setManageGitHubProject(project)}
+                        >
+                          <GitHubMarkIcon className="h-3.5 w-3.5" />
+                          <span>{repos.length > 0 ? "Manage repos" : "Connect repo"}</span>
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {section === "backups" && (
+            <div className="huly-panel p-5">
+              <BackupStatusPanel />
+            </div>
+          )}
+
           {section === "email" && (
             <div className="huly-panel p-5">
               <EmailIntegrationsHub
@@ -248,6 +370,27 @@ export default function IntegrationsPage() {
           )}
         </div>
       </div>
+
+      {manageGitHubProject && (
+        <ProjectGitHubDialog
+          open={Boolean(manageGitHubProject)}
+          onOpenChange={(open) => {
+            if (!open) setManageGitHubProject(null);
+          }}
+          projectId={manageGitHubProject.id}
+          projectName={manageGitHubProject.name}
+          projectIdentifier={deriveProjectIdentifier(
+            manageGitHubProject.name,
+            manageGitHubProject.identifier,
+          )}
+          connectedRepos={reposByProjectId.get(manageGitHubProject.id) || []}
+          prStats={prStatsByProjectId.get(manageGitHubProject.id)}
+          onChanged={() => {
+            void refetchGitHubRepos();
+            invalidateGitHubPrs();
+          }}
+        />
+      )}
     </div>
   );
 }

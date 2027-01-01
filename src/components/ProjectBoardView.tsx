@@ -29,6 +29,8 @@ import {
   type ProjectPipelineStatus,
 } from "@/lib/projectPipeline";
 import { HulyStatusIcon, MiniProgressRing } from "@/components/HulyIcons";
+import { TaskGitHubPrBadge } from "@/components/github/TaskGitHubPrBadge";
+import type { TaskGitHubPr } from "@/lib/githubApi";
 import { formatIssueKey, taskPriorityToTier } from "@/lib/hulyTracker";
 import { todayIST, formatDateIST } from "@/lib/time";
 import { formatHours } from "@/lib/projectBudget";
@@ -47,6 +49,7 @@ interface ProjectBoardViewProps {
   onMoveTask: (taskId: string, status: ProjectPipelineStatus) => Promise<unknown>;
   onFocusStatus?: (status: ProjectPipelineStatus) => void;
   sectionTitles?: Record<string, string>;
+  prsByTaskId?: Map<string, TaskGitHubPr[]>;
   /** DEV preview only: allow dragging sample cards when unauthenticated. */
   allowDragOverride?: boolean;
 }
@@ -103,6 +106,7 @@ interface ProjectCardProps {
   task: TaskRow;
   projectIdentifier: string;
   sectionTag?: string | null;
+  linkedPrs?: TaskGitHubPr[];
   today: string;
   canDrag: boolean;
   onOpenTask: (task: TaskRow) => void;
@@ -116,6 +120,7 @@ const ProjectCardSurface = memo(function ProjectCardSurface({
   task,
   projectIdentifier,
   sectionTag,
+  linkedPrs,
   today,
   canDrag,
   onOpenTask,
@@ -201,7 +206,7 @@ const ProjectCardSurface = memo(function ProjectCardSurface({
         )}
       </div>
 
-      {/* Progress Ring + Issue Key + Hours */}
+      {/* Progress Ring + Issue Key + GitHub PR Icon (Huly placement) + Hours */}
       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <div className="inline-flex items-center gap-1.5 min-w-0">
           {pct !== null ? (
@@ -213,6 +218,9 @@ const ProjectCardSurface = memo(function ProjectCardSurface({
             <HulyStatusIcon status={task.status} />
           )}
           <span className="huly-mono-key text-[10.5px] ml-1 truncate">{issueKey}</span>
+          {!isOverlay && linkedPrs && linkedPrs.length > 0 && (
+            <TaskGitHubPrBadge prs={linkedPrs} compact className="ml-0.5" />
+          )}
         </div>
         {formatHours(task.estimated_hours) && (
           <span className="font-mono-num text-[10px] text-muted-foreground shrink-0">
@@ -307,6 +315,7 @@ interface ProjectColumnProps {
   canDropActive: boolean;
   projectIdentifier: string;
   sectionTitles: Record<string, string>;
+  prsByTaskId?: Map<string, TaskGitHubPr[]>;
   today: string;
   userId?: string;
   isAdminOrMD: boolean;
@@ -329,6 +338,7 @@ const ProjectBoardColumn = memo(function ProjectBoardColumn({
   canDropActive,
   projectIdentifier,
   sectionTitles,
+  prsByTaskId,
   today,
   userId,
   isAdminOrMD,
@@ -438,6 +448,7 @@ const ProjectBoardColumn = memo(function ProjectBoardColumn({
               task={task}
               projectIdentifier={projectIdentifier}
               sectionTag={sectionTag}
+              linkedPrs={prsByTaskId?.get(task.id)}
               today={today}
               canDrag={allowed.length > 0}
               onOpenTask={onOpenTask}
@@ -480,6 +491,7 @@ export function ProjectBoardView({
   onMoveTask,
   onFocusStatus,
   sectionTitles = {},
+  prsByTaskId,
   allowDragOverride = false,
 }: ProjectBoardViewProps) {
   const { user, isAdminOrMD, managedDepartments } = useAuth();
@@ -608,6 +620,7 @@ export function ProjectBoardView({
             canDropActive={activeTask ? canMoveToStatus(activeTask, col.status) : true}
             projectIdentifier={projectIdentifier}
             sectionTitles={sectionTitles}
+            prsByTaskId={prsByTaskId}
             today={today}
             userId={user?.id}
             isAdminOrMD={isAdminOrMD}

@@ -23,6 +23,8 @@ import TaskReviewDialog from "@/components/TaskReviewDialog";
 import { ExtendTaskDueDateDialog } from "@/components/ExtendTaskDueDateDialog";
 import { EntityLookupField, EntityLinkPreview } from "@/components/EntityLookupField";
 import { HulyPriorityIcon, HulyStatusIcon, ProjectGlyph } from "@/components/HulyIcons";
+import { TaskLinkedPrsSection } from "@/components/github/TaskLinkedPrsSection";
+import { deriveProjectIdentifier, formatIssueKey } from "@/lib/hulyTracker";
 import { useProjectSections } from "@/hooks/useProjectSections";
 import { resolveTaskContainerAssignment, sectionIdForProject } from "@/lib/projectLookup";
 import { isUnknownColumnError, omitTaskHourColumns, parseNonNegativeNumber } from "@/lib/projectBudget";
@@ -84,7 +86,9 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
   const [saving, setSaving] = useState(false);
   const [reviewMode, setReviewMode] = useState<"submit" | "approve" | "reject" | null>(null);
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
-  const [projects, setProjects] = useState<{ id: string; name: string; icon: string; color?: string }[]>([]);
+  const [projects, setProjects] = useState<
+    { id: string; name: string; icon: string; color?: string; identifier?: string | null }[]
+  >([]);
   const [users, setUsers] = useState<{ id: string; name: string; department_id: string | null }[]>([]);
   const [assigneeSearch, setAssigneeSearch] = useState("");
   const { sections, loading: sectionsLoading } = useProjectSections(projectId || undefined);
@@ -120,20 +124,38 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
     Promise.all([
       supabase.from("departments").select("id, name").order("name"),
       supabase.from("profiles").select("id, name, department_id").eq("active", true).order("name"),
-      supabase.from("projects").select("id, name, icon, color").eq("status", "active").order("name"),
+      supabase.from("projects").select("id, name, icon, color, identifier").eq("status", "active").order("name"),
       supabase.from("task_subtasks").select("id, title, completed, position").eq("task_id", task.id).order("position"),
       supabase.from("task_due_date_events").select("old_due_date, new_due_date, reason, created_at").eq("task_id", task.id).order("created_at", { ascending: false }).limit(5),
     ]).then(async ([d, u, p, st, ext]) => {
       setDepartments(d.data || []);
       setUsers(u.data || []);
-      const list = [...((p.data || []) as { id: string; name: string; icon: string; color?: string }[])];
+      const list = [
+        ...((p.data || []) as {
+          id: string;
+          name: string;
+          icon: string;
+          color?: string;
+          identifier?: string | null;
+        }[]),
+      ];
       if (task.project_id && !list.some((row) => row.id === task.project_id)) {
         const { data: current } = await supabase
           .from("projects")
-          .select("id, name, icon, color")
+          .select("id, name, icon, color, identifier")
           .eq("id", task.project_id)
           .maybeSingle();
-        if (current) list.push(current as { id: string; name: string; icon: string; color?: string });
+        if (current) {
+          list.push(
+            current as {
+              id: string;
+              name: string;
+              icon: string;
+              color?: string;
+              identifier?: string | null;
+            },
+          );
+        }
       }
       setProjects(list);
       if (!subtasksDirty.current) {
@@ -874,6 +896,21 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
               disabled={saving || aiBusy === "subtasks"}
               showCompleted
             />
+
+            <div className="pt-2 border-t">
+              <TaskLinkedPrsSection
+                taskId={task.id}
+                issueKey={formatIssueKey(
+                  (() => {
+                    const matched = projects.find((p) => p.id === (projectId || task.project_id));
+                    if (matched) return deriveProjectIdentifier(matched.name, matched.identifier);
+                    return task.project_name ? deriveProjectIdentifier(task.project_name) : "TSK";
+                  })(),
+                  task.id,
+                )}
+                className="border-t-0 pt-0"
+              />
+            </div>
 
             <div className="pt-2 border-t">
               <TaskAttachments taskId={task.id} />
