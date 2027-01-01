@@ -6,6 +6,9 @@ export interface ToolContext {
   userId: string;
   email: string;
   organizationId: string | null;
+  authMethod?: "pat" | "oauth";
+  /** Space-delimited OAuth scopes granted to this token (enforced on OAuth tokens). */
+  scope?: string;
 }
 
 export interface McpTool {

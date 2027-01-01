@@ -40,7 +40,7 @@ Deno.serve(async (req) => {
   const fridayLabel = `Week ending ${weekLabel}`
 
   const [{ data: allTasks }, { data: departments }, { data: assignees }, { data: profiles }] = await Promise.all([
-    supabase.from('tasks').select('id, title, due_date, priority, department_id, status, completed_at, organization_id, created_by'),
+    supabase.from('tasks').select('id, title, due_date, priority, department_id, status, created_at, completed_at, organization_id, created_by'),
     supabase.from('departments').select('id, name, organization_id'),
     supabase.from('task_assignees').select('task_id, user_id'),
     supabase.from('profiles').select('id, name, organization_id, active'),
@@ -143,6 +143,43 @@ Deno.serve(async (req) => {
     const companyAll = totalPending + totalCompleted
     const companyCompletionPct = companyAll > 0 ? Math.round((totalCompleted / companyAll) * 100) : 0
 
+    // Compute 7-day date-wise Created vs Completed chart series + P0-P3 open breakdown
+    const last7Days = Array.from({ length: 7 }, (_, idx) => istAddDays(today, idx - 6))
+    const shortIstLabel = (ymd: string) =>
+      new Date(`${ymd}T12:00:00+05:30`).toLocaleDateString('en-IN', {
+        timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short',
+      })
+    const createdByDay = new Map<string, number>()
+    const completedByDay = new Map<string, number>()
+    const overdueByDay = new Map<string, number>()
+    const priorityCounts = { p0: 0, p1: 0, p2: 0, p3: 0 }
+    for (const t of orgTasks) {
+      if (t.created_at) {
+        const cKey = t.created_at.slice(0, 10)
+        createdByDay.set(cKey, (createdByDay.get(cKey) || 0) + 1)
+      }
+      if (t.status === 'done' && t.completed_at) {
+        const dKey = t.completed_at.slice(0, 10)
+        completedByDay.set(dKey, (completedByDay.get(dKey) || 0) + 1)
+      }
+      if (t.status !== 'done') {
+        if (t.due_date && t.due_date < today) {
+          overdueByDay.set(t.due_date, (overdueByDay.get(t.due_date) || 0) + 1)
+        }
+        const p = (t.priority || 'medium').toLowerCase()
+        if (p === 'critical' || p === 'urgent') priorityCounts.p0++
+        else if (p === 'high') priorityCounts.p1++
+        else if (p === 'low') priorityCounts.p3++
+        else priorityCounts.p2++
+      }
+    }
+    const dailyTrend = last7Days.map((d) => ({
+      dateLabel: shortIstLabel(d),
+      primary: createdByDay.get(d) || 0,
+      secondary: completedByDay.get(d) || 0,
+      overdue: overdueByDay.get(d) || 0,
+    }))
+
     const topPerformers = [...rows]
       .filter((row) => row.overdue === 0 && (row.completionPct >= 70 || row.doneThisWeek >= 3))
       .sort((a, b) => b.completionPct - a.completionPct || b.doneThisWeek - a.doneThisWeek)
@@ -210,6 +247,8 @@ Deno.serve(async (req) => {
           totalCompleted,
           totalDoneThisWeek,
           companyCompletionPct,
+          dailyTrend,
+          priorityCounts,
           departments: rows,
           topPerformers,
           needsAttention,

@@ -12,6 +12,36 @@ export const calendarScopes = [
   "https://www.googleapis.com/auth/calendar.readonly",
 ];
 
+export const gmailScopes = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.modify",
+];
+
+export const workspaceScopes = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.modify",
+];
+
+export type GoogleScopeMode = "calendar" | "gmail" | "workspace";
+
+export function scopesForMode(mode: unknown): { mode: GoogleScopeMode; scopes: string[] } {
+  if (mode === "gmail") return { mode: "gmail", scopes: gmailScopes };
+  if (mode === "workspace") return { mode: "workspace", scopes: workspaceScopes };
+  return { mode: "calendar", scopes: calendarScopes };
+}
+
+export function hasGmailScope(scopeString: string | null | undefined): boolean {
+  const s = (scopeString || "").toLowerCase();
+  return s.includes("gmail.readonly") || s.includes("gmail.modify") || s.includes("mail.google.com");
+}
+
 export function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -132,6 +162,5 @@ export async function fetchGoogleUserInfo(accessToken: string) {
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body?.error_description || body?.error || "Failed to read Google profile");
-  return body as { sub?: string; email?: string };
+  return body as { sub?: string; email?: string; name?: string };
 }
-

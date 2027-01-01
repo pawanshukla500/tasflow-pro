@@ -30,6 +30,7 @@ FROM nginx:1.27-alpine
 RUN apk add --no-cache gettext
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY docker/runtime-env.js.template /etc/runtime-env.js.template
+COPY docker/oauth-authorization-server.json.template /etc/oauth-authorization-server.json.template
 COPY docker/docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 COPY --from=build /app/dist /usr/share/nginx/html

@@ -1,11 +1,13 @@
 import { useCallback, useState, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/contexts/AuthContext";
-import { useTheme } from "@/contexts/ThemeContext";
+import { useTheme, type FontScale } from "@/contexts/ThemeContext";
+import { useWorkspaceNav } from "@/contexts/WorkspaceNavContext";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeEdgeFunction } from "@/lib/edgeFunctions";
 import { toast } from "sonner";
@@ -20,16 +22,13 @@ import {
   KeyRound,
   Eye,
   EyeOff,
-  CheckCircle2,
-  RefreshCw,
-  Unplug,
-  CalendarDays,
 } from "lucide-react";
 import { firebaseChangePassword, isFirebaseAuthError } from "@/integrations/firebase/auth";
 import { todayIST } from "@/lib/time";
 import { PageHeader } from "@/components/PageHeader";
 import { AdminSettingsPanel } from "@/components/AdminSettingsPanel";
 import { McpTokensPanel } from "@/components/McpTokensPanel";
+import { EmailIntegrationsHub } from "@/components/EmailIntegrationsHub";
 import {
   type GoogleConnection,
   connectGoogle,
@@ -45,22 +44,6 @@ const baseTabs = [
   { id: "appearance", label: "Appearance", icon: Palette },
 ] as const;
 
-const GmailLogo = ({ className = "h-6 w-6" }: { className?: string }) => (
-  <svg className={className} viewBox="0 0 256 193" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid">
-    <path d="M58.182 192.05V93.14L27.507 65.077 0 49.504v125.091c0 9.658 7.825 17.455 17.455 17.455h40.727Z" fill="#4285F4"/>
-    <path d="M197.818 192.05h40.727c9.659 0 17.455-7.826 17.455-17.455V49.504l-31.156 17.837-27.026 25.798v98.91Z" fill="#34A853"/>
-    <path d="m58.182 93.14-4.174-38.647 4.174-36.989L128 69.868l69.818-52.364 4.669 33.738-4.669 41.898L128 145.504z" fill="#EA4335"/>
-    <path d="M197.818 17.504V93.14L256 49.504V26.231c0-21.585-24.64-33.89-41.89-20.945l-16.292 12.218Z" fill="#FBBC04"/>
-    <path d="m0 49.504 26.759 20.07L58.182 93.14V17.504L41.89 5.286C24.61-7.66 0 4.646 0 26.23v23.273Z" fill="#C5221F"/>
-  </svg>
-);
-
-// Note: "Task due / overdue reminders" (task_due_reminder) is intentionally
-// not listed here — it used to gate the separate send-due-reminders cron,
-// which was retired for duplicating daily_digest (see docs/EMAIL-SYSTEM.md).
-// The column is kept in notification_preferences for backward compatibility
-// but no longer controls any send path, so it's hidden from this list to
-// avoid a toggle that silently does nothing.
 const notificationEvents = [
   { label: "Task assignment emails", dbKey: "task_assigned" as const },
   { label: "Monthly report email", dbKey: "monthly_report" as const },
@@ -69,11 +52,16 @@ const notificationEvents = [
 
 const SettingsPage = () => {
   const { user, refetchProfile, isAdminOrMD } = useAuth();
-  const { theme, setTheme } = useTheme();
-  const [activeTab, setActiveTab] = useState(() => {
-    if (typeof window === "undefined") return "profile";
-    return new URLSearchParams(window.location.search).get("tab") || "profile";
-  });
+  const { theme, setTheme, fontScale, setFontScale } = useTheme();
+  const { emailInbox, openConnectEmail } = useWorkspaceNav();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get("tab") || "profile";
+  const setActiveTab = (tab: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", tab);
+    setSearchParams(next, { replace: true });
+  };
+
   const [saving, setSaving] = useState(false);
 
   const [name, setName] = useState("");
@@ -89,8 +77,6 @@ const SettingsPage = () => {
   });
   const [whatsappAlerts, setWhatsappAlerts] = useState(true);
   const [prefsReady, setPrefsReady] = useState(false);
-
-  const [fontSize, setFontSize] = useState(() => localStorage.getItem("app-font-size") || "default");
 
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -110,20 +96,27 @@ const SettingsPage = () => {
   }, [user?.id, user?.profile?.name, user?.profile?.position, user?.profile?.mobile_no]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const googleStatus = params.get("google");
-    const reason = params.get("reason");
-    if (googleStatus === "connected") {
-      setActiveTab("integrations");
-      toast.success("Google Calendar connected");
-      window.history.replaceState({}, "", "/settings?tab=integrations");
+    const googleStatus = searchParams.get("google");
+    const gmailStatus = searchParams.get("gmail");
+    const reason = searchParams.get("reason");
+    if (googleStatus === "connected" || gmailStatus === "connected") {
+      toast.success(gmailStatus === "connected" ? "Google Workspace & Gmail connected" : "Google Calendar connected");
+      const next = new URLSearchParams(searchParams);
+      next.set("tab", "integrations");
+      next.delete("google");
+      next.delete("gmail");
+      next.delete("reason");
+      setSearchParams(next, { replace: true });
+      void emailInbox.refresh();
     } else if (googleStatus === "error") {
-      setActiveTab("integrations");
       toast.error(reason ? `Google connection failed: ${reason}` : "Google connection failed");
-      window.history.replaceState({}, "", "/settings?tab=integrations");
+      const next = new URLSearchParams(searchParams);
+      next.set("tab", "integrations");
+      next.delete("google");
+      next.delete("reason");
+      setSearchParams(next, { replace: true });
     }
-  }, []);
+  }, [searchParams, setSearchParams, emailInbox]);
 
   const refreshGoogleConnection = useCallback(async () => {
     if (!user?.id) return;
@@ -138,7 +131,7 @@ const SettingsPage = () => {
   }, [user?.id]);
 
   useEffect(() => {
-    refreshGoogleConnection();
+    void refreshGoogleConnection();
   }, [refreshGoogleConnection]);
 
   useEffect(() => {
@@ -166,15 +159,6 @@ const SettingsPage = () => {
         setPrefsReady(true);
       });
   }, [user?.id]);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove("text-sm", "text-base", "text-lg");
-    if (fontSize === "small") root.classList.add("text-sm");
-    else if (fontSize === "large") root.classList.add("text-lg");
-    else root.classList.add("text-base");
-    localStorage.setItem("app-font-size", fontSize);
-  }, [fontSize]);
 
   const handleSaveProfile = async () => {
     if (!user) return;
@@ -285,7 +269,10 @@ const SettingsPage = () => {
     try {
       const [{ data: assigneeRows }, { data: tasks }] = await Promise.all([
         supabase.from("task_assignees").select("task_id").eq("user_id", user.id),
-        supabase.from("tasks").select("id, title, status, priority, due_date, created_at, created_by").order("created_at", { ascending: false }),
+        supabase
+          .from("tasks")
+          .select("id, title, status, priority, due_date, created_at, created_by")
+          .order("created_at", { ascending: false }),
       ]);
       const myTaskIds = new Set((assigneeRows || []).map((a) => a.task_id));
       const mine = (tasks || []).filter((t) => myTaskIds.has(t.id) || t.created_by === user.id);
@@ -310,7 +297,7 @@ const SettingsPage = () => {
 
   const handleConnectGoogle = async () => {
     try {
-      await connectGoogle(`${window.location.origin}/settings?tab=integrations`);
+      await connectGoogle(`${window.location.origin}/settings?tab=integrations`, "workspace");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to start Google connection");
     }
@@ -342,340 +329,330 @@ const SettingsPage = () => {
     }
   };
 
-  const getInitials = (n: string) => n.split(" ").map((p) => p[0]).join("").toUpperCase().slice(0, 2);
+  const getInitials = (n: string) =>
+    n
+      .split(" ")
+      .map((p) => p[0])
+      .join("")
+      .toUpperCase()
+      .slice(0, 2);
 
   const tabs = isAdminOrMD
     ? [...baseTabs, { id: "admin", label: "Admin", icon: Settings2 }]
     : [...baseTabs];
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto page-enter">
+    <div className="p-4 md:p-6 lg:p-8 max-w-5xl mx-auto page-enter">
       <PageHeader
         title="Settings"
-        description="Manage your profile, notifications, and preferences."
+        description="Manage your profile, email integrations, notifications, and workspace theme."
         actions={
           <Button variant="outline" size="sm" onClick={handleExportData}>
-            <Download className="h-3.5 w-3.5 mr-1" />Export Data
+            <Download className="h-3.5 w-3.5 mr-1.5" />
+            Export Data
           </Button>
         }
       />
 
-      <div className="flex flex-col md:flex-row gap-6 items-start">
-      <nav aria-label="Settings sections" className="w-full md:w-56 shrink-0 flex md:flex-col gap-1 overflow-x-auto rounded-2xl border border-border/80 bg-card p-1.5 shadow-sm">
+      {/* Mobile / narrow tab bar (on desktop, SecondarySidebar handles section navigation seamlessly) */}
+      <nav
+        aria-label="Settings sections"
+        className="lg:hidden mb-5 flex gap-1 overflow-x-auto rounded-lg border border-border bg-card p-1"
+      >
         {tabs.map((tab) => (
           <button
             key={tab.id}
+            type="button"
             onClick={() => setActiveTab(tab.id)}
-            className={`px-3 py-2.5 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 whitespace-nowrap min-h-11 ${
-              activeTab === tab.id ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            className={`px-3 py-2 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === tab.id
+                ? "bg-accent text-accent-foreground font-semibold"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
           >
-            <tab.icon className="h-4 w-4" />
+            <tab.icon className="h-3.5 w-3.5" />
             {tab.label}
           </button>
         ))}
       </nav>
-      <div className="flex-1 min-w-0 w-full space-y-5">
 
-      {activeTab === "profile" && (
-        <div className="glass-card rounded-xl p-6 space-y-6 animate-fade-in">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xl font-bold relative overflow-hidden">
-              {user?.profile?.avatar_url ? (
-                <img src={user.profile.avatar_url} alt="" className="w-full h-full object-cover" loading="lazy" decoding="async" />
-              ) : (
-                getInitials(user?.profile?.name || "U")
-              )}
-            </div>
-            <div>
-              <label className="cursor-pointer">
-                <input type="file" accept="image/jpeg,image/png" className="hidden" onChange={handleAvatarUpload} />
-                <Button variant="outline" size="sm" asChild disabled={avatarUploading}>
-                  <span><Upload className="h-3.5 w-3.5 mr-1" />{avatarUploading ? "Uploading..." : "Upload Photo"}</span>
-                </Button>
-              </label>
-              <p className="text-xs text-muted-foreground mt-1">JPG, PNG. Max 2MB. Stored in Firebase Storage.</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Full Name</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label>Position</Label>
-              <Input value={position} onChange={(e) => setPosition(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label>Email</Label>
-              <Input value={user?.email || ""} disabled className="opacity-60" />
-            </div>
-            <div className="space-y-2">
-              <Label>Mobile No.</Label>
-              <Input
-                value={mobileNo}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (!v.startsWith("+91")) setMobileNo("+91 " + v.replace(/^\+?91\s?/, ""));
-                  else setMobileNo(v);
-                }}
-                placeholder="+91 XXXXX XXXXX"
-              />
-              <p className="text-xs text-muted-foreground">
-                WhatsApp task alerts are sent to this number.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label>Role</Label>
-              <Input value={user?.roles[0]?.replace(/_/g, " ") || "Employee"} disabled className="opacity-60 capitalize" />
-            </div>
-          </div>
-
-          <Button onClick={handleSaveProfile} disabled={saving}>
-            {saving ? "Saving..." : "Save Changes"}
-          </Button>
-
-          {/* Change password */}
-          <div className="border-t pt-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-primary" />
-              <h3 className="text-sm font-semibold text-foreground">Change Password</h3>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl">
-              <div className="space-y-2">
-                <Label>Current password</Label>
-                <Input
-                  type={showPasswords ? "text" : "password"}
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="••••••••"
-                  autoComplete="current-password"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>New password</Label>
-                <Input
-                  type={showPasswords ? "text" : "password"}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Min. 6 characters"
-                  autoComplete="new-password"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Confirm new password</Label>
-                <Input
-                  type={showPasswords ? "text" : "password"}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Repeat new password"
-                  autoComplete="new-password"
-                  onKeyDown={(e) => e.key === "Enter" && handleChangePassword()}
-                />
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <Button onClick={handleChangePassword} disabled={changingPassword}>
-                {changingPassword ? "Changing…" : "Change Password"}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setShowPasswords(!showPasswords)} className="text-muted-foreground">
-                {showPasswords ? <EyeOff className="h-3.5 w-3.5 mr-1" /> : <Eye className="h-3.5 w-3.5 mr-1" />}
-                {showPasswords ? "Hide" : "Show"} passwords
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {activeTab === "notifications" && (
-        <div className="space-y-4">
-          <div className="bg-card rounded-xl border p-6">
-            <h2 className="text-base font-semibold text-foreground mb-4">Email Notification Preferences</h2>
-            <div className="space-y-4">
-              {notificationEvents.map(({ label, dbKey }) => (
-                <div key={dbKey} className="flex items-center justify-between py-1">
-                  <span className="text-sm text-foreground">{label}</span>
-                  <div className="flex items-center gap-1.5">
-                    <Switch
-                      checked={emailPrefs[dbKey]}
-                      onCheckedChange={() =>
-                        setEmailPrefs((prev) => ({ ...prev, [dbKey]: !prev[dbKey] }))
-                      }
-                    />
-                    <span className="text-xs text-muted-foreground">Email</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="bg-card rounded-xl border p-6">
-            <h2 className="text-base font-semibold text-foreground mb-1">WhatsApp alerts</h2>
-            <p className="text-xs text-muted-foreground mb-4">
-              Assignment alerts and the daily pending-task digest go to the mobile number on
-              your profile (with country code). Reply Complete on an assignment to mark that
-              task done.
-            </p>
-            <div className="flex items-center justify-between py-1">
-              <span className="text-sm text-foreground">WhatsApp (assignment + daily digest)</span>
-              <div className="flex items-center gap-1.5">
-                <Switch
-                  checked={whatsappAlerts}
-                  onCheckedChange={setWhatsappAlerts}
-                />
-                <span className="text-xs text-muted-foreground">WhatsApp</span>
-              </div>
-            </div>
-          </div>
-          <Button onClick={handleSaveNotifications} disabled={saving || !prefsReady}>
-            {saving ? "Saving..." : "Save Preferences"}
-          </Button>
-        </div>
-      )}
-
-      {activeTab === "integrations" && (
-        <div className="bg-card rounded-xl border p-6 space-y-4">
-          <div>
-            <h2 className="text-base font-semibold text-foreground">Integrations</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">Backend: Supabase (database + auth). Files: Firebase Storage.</p>
-          </div>
-          <div className="rounded-lg border bg-background/50">
-            <div className="flex items-start justify-between gap-4 p-4">
-              <div className="flex items-start gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-lg bg-white border flex items-center justify-center shrink-0">
-                  <GmailLogo className="h-6 w-6" />
-                </div>
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium text-foreground">Google Workspace</p>
-                    {googleConnection && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Connected
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Sync meetings from your Google Calendar into TaskFlow Calendar. Gmail task automation can be enabled later.
-                  </p>
-                  {googleConnection && (
-                    <div className="space-y-0.5 text-xs text-muted-foreground">
-                      <p>{googleConnection.google_email}</p>
-                      <p>
-                        Last calendar sync:{" "}
-                        {googleConnection.last_calendar_sync_at
-                          ? new Date(googleConnection.last_calendar_sync_at).toLocaleString()
-                          : "Not synced yet"}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                {googleConnection ? (
-                  <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={handleSyncGoogleCalendar}
-                      disabled={googleSyncing || googleLoading}
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 mr-1 ${googleSyncing ? "animate-spin" : ""}`} />
-                      {googleSyncing ? "Syncing" : "Sync"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={handleDisconnectGoogle}
-                      disabled={googleDisconnecting}
-                    >
-                      <Unplug className="h-3.5 w-3.5 mr-1" />
-                      {googleDisconnecting ? "Disconnecting" : "Disconnect"}
-                    </Button>
-                  </>
+      <div className="space-y-5">
+        {activeTab === "profile" && (
+          <div className="huly-panel p-6 space-y-6 animate-fade-in">
+            <div className="flex items-center gap-4">
+              <div className="w-14 h-14 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-lg font-bold relative overflow-hidden">
+                {user?.profile?.avatar_url ? (
+                  <img
+                    src={user.profile.avatar_url}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    decoding="async"
+                  />
                 ) : (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleConnectGoogle}
-                    disabled={googleLoading}
-                  >
-                    <CalendarDays className="h-3.5 w-3.5 mr-1" />
-                    Connect Google
-                  </Button>
+                  getInitials(user?.profile?.name || "U")
                 )}
               </div>
+              <div>
+                <label className="cursor-pointer">
+                  <input type="file" accept="image/jpeg,image/png" className="hidden" onChange={handleAvatarUpload} />
+                  <Button variant="outline" size="sm" asChild disabled={avatarUploading}>
+                    <span>
+                      <Upload className="h-3.5 w-3.5 mr-1.5" />
+                      {avatarUploading ? "Uploading..." : "Upload Photo"}
+                    </span>
+                  </Button>
+                </label>
+                <p className="text-xs text-muted-foreground mt-1">JPG, PNG. Max 2MB. Stored in Firebase Storage.</p>
+              </div>
             </div>
-            <div className="border-t px-4 py-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-medium text-foreground">Gmail email-to-task automation</p>
-                  <p className="text-xs text-muted-foreground">Planned next. Calendar sync does not request Gmail read access.</p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-full-name">Full Name</Label>
+                <Input id="settings-full-name" value={name} onChange={(e) => setName(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-position">Position</Label>
+                <Input id="settings-position" value={position} onChange={(e) => setPosition(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-email">Email</Label>
+                <Input
+                  id="settings-email"
+                  value={user?.email || ""}
+                  disabled
+                  className="opacity-60 font-mono text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-mobile-no">Mobile No.</Label>
+                <Input
+                  id="settings-mobile-no"
+                  value={mobileNo}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (!v.startsWith("+91")) setMobileNo("+91 " + v.replace(/^\+?91\s?/, ""));
+                    else setMobileNo(v);
+                  }}
+                  placeholder="+91 XXXXX XXXXX"
+                />
+                <p className="text-xs text-muted-foreground">WhatsApp task alerts are sent to this number.</p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-role">Role</Label>
+                <Input
+                  id="settings-role"
+                  value={user?.roles[0]?.replace(/_/g, " ") || "Employee"}
+                  disabled
+                  className="opacity-60 capitalize"
+                />
+              </div>
+            </div>
+
+            <Button onClick={handleSaveProfile} disabled={saving}>
+              {saving ? "Saving..." : "Save Changes"}
+            </Button>
+
+            <div className="border-t pt-6 space-y-4">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-primary" />
+                <h3 className="text-sm font-semibold text-foreground">Change Password</h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl">
+                <div className="space-y-1.5">
+                  <Label htmlFor="settings-current-password">Current password</Label>
+                  <Input
+                    id="settings-current-password"
+                    type={showPasswords ? "text" : "password"}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="••••••••"
+                    autoComplete="current-password"
+                  />
                 </div>
-                <Button variant="ghost" size="sm" disabled>
-                  Coming soon
+                <div className="space-y-1.5">
+                  <Label htmlFor="settings-new-password">New password</Label>
+                  <Input
+                    id="settings-new-password"
+                    type={showPasswords ? "text" : "password"}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Min. 6 characters"
+                    autoComplete="new-password"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="settings-confirm-password">Confirm new password</Label>
+                  <Input
+                    id="settings-confirm-password"
+                    type={showPasswords ? "text" : "password"}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Repeat new password"
+                    autoComplete="new-password"
+                    onKeyDown={(e) => e.key === "Enter" && handleChangePassword()}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <Button onClick={handleChangePassword} disabled={changingPassword}>
+                  {changingPassword ? "Changing…" : "Change Password"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowPasswords(!showPasswords)}
+                  className="text-muted-foreground"
+                >
+                  {showPasswords ? <EyeOff className="h-3.5 w-3.5 mr-1" /> : <Eye className="h-3.5 w-3.5 mr-1" />}
+                  {showPasswords ? "Hide" : "Show"} passwords
                 </Button>
               </div>
             </div>
           </div>
+        )}
 
-          <div className="border-t pt-6">
-            <McpTokensPanel />
+        {activeTab === "notifications" && (
+          <div className="space-y-4 animate-fade-in">
+            <div className="huly-panel p-6">
+              <h2 className="text-base font-semibold text-foreground mb-4">Email Notification Preferences</h2>
+              <div className="space-y-4">
+                {notificationEvents.map(({ label, dbKey }) => (
+                  <div key={dbKey} className="flex items-center justify-between py-1">
+                    <span className="text-sm text-foreground">{label}</span>
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        checked={emailPrefs[dbKey]}
+                        onCheckedChange={() =>
+                          setEmailPrefs((prev) => ({ ...prev, [dbKey]: !prev[dbKey] }))
+                        }
+                      />
+                      <span className="text-xs text-muted-foreground">Email</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="huly-panel p-6">
+              <h2 className="text-base font-semibold text-foreground mb-1">WhatsApp alerts</h2>
+              <p className="text-xs text-muted-foreground mb-4">
+                Assignment alerts and the daily pending-task digest go to the mobile number on your profile (with country code). Reply Complete on an assignment to mark that task done.
+              </p>
+              <div className="flex items-center justify-between py-1">
+                <span className="text-sm text-foreground">WhatsApp (assignment + daily digest)</span>
+                <div className="flex items-center gap-2">
+                  <Switch checked={whatsappAlerts} onCheckedChange={setWhatsappAlerts} />
+                  <span className="text-xs text-muted-foreground">WhatsApp</span>
+                </div>
+              </div>
+            </div>
+            <Button onClick={handleSaveNotifications} disabled={saving || !prefsReady}>
+              {saving ? "Saving..." : "Save Preferences"}
+            </Button>
           </div>
-        </div>
-      )}
+        )}
 
-      {activeTab === "appearance" && (
-        <div className="bg-card rounded-xl border p-6 space-y-6">
-          <h2 className="text-base font-semibold text-foreground mb-4">Appearance</h2>
+        {activeTab === "integrations" && (
+          <div className="space-y-6 animate-fade-in">
+            <div className="huly-panel p-6">
+              <EmailIntegrationsHub
+                emailInbox={emailInbox}
+                onOpenConnectDialog={openConnectEmail}
+                googleConnection={googleConnection}
+                googleLoading={googleLoading}
+                googleSyncing={googleSyncing}
+                googleDisconnecting={googleDisconnecting}
+                onConnectGoogleCalendar={handleConnectGoogle}
+                onSyncGoogleCalendar={handleSyncGoogleCalendar}
+                onDisconnectGoogle={handleDisconnectGoogle}
+              />
+            </div>
 
-          <div className="space-y-3">
-            <Label>Theme</Label>
-            <div className="flex gap-3">
-              {[
-                { id: "light" as const, label: "Light", preview: "bg-background border" },
-                { id: "dark" as const, label: "Dark", preview: "bg-[#1a1a2e] border border-[#333]" },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setTheme(t.id);
-                    toast.success(`Theme: ${t.label}`);
-                  }}
-                  className={`flex flex-col items-center gap-2 p-3 rounded-xl border-2 transition-all ${
-                    theme === t.id ? "border-primary bg-primary/5" : "border-border hover:border-muted-foreground/30"
-                  }`}
-                >
-                  <div className={`w-20 h-14 rounded-lg ${t.preview}`} />
-                  <span className="text-xs font-medium text-foreground">{t.label}</span>
-                </button>
-              ))}
+            <div className="huly-panel p-6">
+              <McpTokensPanel />
             </div>
           </div>
+        )}
 
-          <div className="space-y-3">
-            <Label>Font Size</Label>
-            <Select value={fontSize} onValueChange={setFontSize}>
-              <SelectTrigger className="w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="small">Small</SelectItem>
-                <SelectItem value="default">Default</SelectItem>
-                <SelectItem value="large">Large</SelectItem>
-              </SelectContent>
-            </Select>
+        {activeTab === "appearance" && (
+          <div className="huly-panel p-6 space-y-6 animate-fade-in">
+            <div>
+              <h2 className="text-base font-semibold text-foreground">Appearance & Typography</h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Huly-inspired neutral studio surfaces paired with IBM Plex Sans & IBM Plex Mono.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <Label>Theme</Label>
+              <div className="flex gap-3 flex-wrap">
+                {[
+                  {
+                    id: "light" as const,
+                    label: "Light Studio",
+                    rail: "bg-[#F5F5F8] border-r border-[#DFE2E8]",
+                    sidebar: "bg-[#FBFBFC] border-r border-[#E4E7ED]",
+                    canvas: "bg-[#F1F1F4]",
+                    card: "bg-white border border-[#DFE2E8]",
+                  },
+                  {
+                    id: "dark" as const,
+                    label: "Dark Obsidian",
+                    rail: "bg-[#0E0F10] border-r border-[#242830]",
+                    sidebar: "bg-[#0E0F10] border-r border-[#242830]",
+                    canvas: "bg-[#161719]",
+                    card: "bg-[#1C1E22] border border-[#282C34]",
+                  },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={theme === t.id}
+                    onClick={() => {
+                      setTheme(t.id);
+                      toast.success(`Theme: ${t.label}`);
+                    }}
+                    className={`flex flex-col items-start gap-2.5 p-3 rounded-lg border-2 transition-colors cursor-pointer w-44 ${
+                      theme === t.id
+                        ? "border-primary bg-primary/5"
+                        : "border-border hover:border-muted-foreground/40"
+                    }`}
+                  >
+                    <div className={`w-full h-20 rounded-md overflow-hidden border flex ${t.canvas}`}>
+                      <div className={`w-3.5 h-full shrink-0 ${t.rail}`} />
+                      <div className={`w-9 h-full shrink-0 ${t.sidebar}`} />
+                      <div className="flex-1 p-2 space-y-1.5">
+                        <div className={`h-3 w-12 rounded-xs ${t.card}`} />
+                        <div className={`h-8 w-full rounded-xs ${t.card}`} />
+                      </div>
+                    </div>
+                    <span className="text-xs font-semibold text-foreground">{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <Label>Interface Density (Font Scale)</Label>
+              <Select value={fontScale} onValueChange={(v) => setFontScale(v as FontScale)}>
+                <SelectTrigger className="w-56">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="compact">Compact (14px root — high density)</SelectItem>
+                  <SelectItem value="normal">Default (16px root — balanced)</SelectItem>
+                  <SelectItem value="large">Comfortable (17px root — larger text)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {activeTab === "admin" && isAdminOrMD && (
-        <div className="bg-card rounded-2xl border border-border/80 p-6 shadow-sm">
-          <AdminSettingsPanel />
-        </div>
-      )}
-      </div>
+        {activeTab === "admin" && isAdminOrMD && (
+          <div className="huly-panel p-6 animate-fade-in">
+            <AdminSettingsPanel />
+          </div>
+        )}
       </div>
     </div>
   );

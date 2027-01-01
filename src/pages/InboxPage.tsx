@@ -1,615 +1,913 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Inbox,
+  Mail,
+  Bell,
+  Search,
+  RefreshCw,
+  CheckCheck,
+  Check,
+  Star,
+  Archive,
+  ArchiveRestore,
+  Paperclip,
+  Plus,
+  MoreVertical,
+  ExternalLink,
+  CheckSquare,
+  SlidersHorizontal,
+  Sparkles,
+  Keyboard,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { MessageSquarePlus, Send, Users, Search, MessageCircle, Settings2, UserPlus, UserMinus, Pencil, Trash2, LogOut } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
+import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useWorkspaceNav } from "@/contexts/WorkspaceNavContext";
+import { useInAppNotifications, type InAppNotification } from "@/hooks/useInAppNotifications";
+import { EmailMessageReader } from "@/components/EmailMessageReader";
+import { TeamChatPanel } from "@/components/TeamChatPanel";
+import CreateTaskModal from "@/components/CreateTaskModal";
+import type { InboxEmail } from "@/lib/emailIntegration";
+import { formatDateIST, formatTimeIST } from "@/lib/time";
+import { notificationActionToPath } from "@/lib/notificationNavigation";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { formatTimeIST } from "@/lib/time";
 
-interface Profile { id: string; name: string; email: string; avatar_url: string | null; }
-interface Conversation {
-  id: string;
-  is_group: boolean;
-  title: string | null;
-  created_by: string;
-  last_message_at: string;
-  participants: string[]; // user ids
-  lastMessage?: string;
-}
-interface ChatMessage {
-  id: string;
-  conversation_id: string;
-  sender_id: string;
-  body: string;
-  created_at: string;
+type UnifiedInboxItem =
+  | { kind: "email"; id: string; timestamp: string; isRead: boolean; email: InboxEmail }
+  | { kind: "notification"; id: string; timestamp: string; isRead: boolean; notification: InAppNotification };
+
+function shortDate(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return formatTimeIST(iso);
+  }
+  return formatDateIST(iso, { day: "numeric", month: "short" });
 }
 
-const initials = (n?: string) => (n || "?").split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+function senderInitials(name: string | null | undefined, email: string): string {
+  const src = (name || email || "?").trim();
+  return src
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2);
+}
 
+/**
+ * Unified Huly-style Inbox — combines synced emails, in-app task/workflow notifications,
+ * and Team Chat into a keyboard-navigable master-detail workspace synchronized with SecondarySidebar.
+ */
 const InboxPage = () => {
-  const { user } = useAuth();
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeConvoId, setActiveConvoId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [showNew, setShowNew] = useState(false);
-  const [newSearch, setNewSearch] = useState("");
-  const [newPicked, setNewPicked] = useState<string[]>([]);
-  const [newTitle, setNewTitle] = useState("");
-  const [convoSearch, setConvoSearch] = useState("");
-  const [showManage, setShowManage] = useState(false);
-  const [manageTitle, setManageTitle] = useState("");
-  const [manageAddSearch, setManageAddSearch] = useState("");
-  const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null);
-  const [pendingLeave, setPendingLeave] = useState<Conversation | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { inboxFilter, setInboxFilter, openConnectEmail, emailInbox } = useWorkspaceNav();
+  const {
+    notifications,
+    markRead: markNotificationRead,
+  } = useInAppNotifications();
 
-  const fetchProfiles = useCallback(async () => {
-    const { data } = await supabase.from("profiles").select("id, name, email, avatar_url").eq("active", true).order("name");
-    setProfiles((data || []) as Profile[]);
-  }, []);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [mobileShowDetail, setMobileShowDetail] = useState(false);
+  const [taskFromEmail, setTaskFromEmail] = useState<InboxEmail | null>(null);
+  const listContainerRef = useRef<HTMLDivElement>(null);
 
-  const fetchConversations = useCallback(async () => {
-    if (!user?.id) return;
-    setLoading(true);
-    // get conversations the user is in
-    const { data: parts } = await supabase
-      .from("conversation_participants")
-      .select("conversation_id")
-      .eq("user_id", user.id);
-    const convoIds = (parts || []).map((p: any) => p.conversation_id);
-    if (convoIds.length === 0) { setConversations([]); setLoading(false); return; }
-
-    const [{ data: convos }, { data: allParts }, { data: lastMsgs }] = await Promise.all([
-      supabase.from("conversations").select("*").in("id", convoIds).order("last_message_at", { ascending: false }),
-      supabase.from("conversation_participants").select("conversation_id, user_id").in("conversation_id", convoIds),
-      supabase.from("chat_messages").select("conversation_id, body, created_at").in("conversation_id", convoIds).order("created_at", { ascending: false }),
-    ]);
-    const lastByConvo = new Map<string, string>();
-    (lastMsgs || []).forEach((m: any) => { if (!lastByConvo.has(m.conversation_id)) lastByConvo.set(m.conversation_id, m.body); });
-
-    const merged: Conversation[] = (convos || []).map((c: any) => ({
-      ...c,
-      participants: (allParts || []).filter((p: any) => p.conversation_id === c.id).map((p: any) => p.user_id),
-      lastMessage: lastByConvo.get(c.id),
-    }));
-    setConversations(merged);
-    setLoading(false);
-  }, [user?.id]);
-
+  // Handle Google/Gmail OAuth callback query params cleanly
   useEffect(() => {
-    fetchProfiles();
-    fetchConversations();
-  }, [fetchProfiles, fetchConversations]);
-
-  // Ask for browser notification permission once
-  useEffect(() => {
-    if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
-      Notification.requestPermission().catch(() => {});
+    const gmailStatus = searchParams.get("gmail");
+    const googleStatus = searchParams.get("google");
+    const reason = searchParams.get("reason");
+    if (gmailStatus === "connected" || googleStatus === "connected") {
+      toast.success("Gmail connected. Syncing messages…");
+      const next = new URLSearchParams(searchParams);
+      next.delete("gmail");
+      next.delete("google");
+      next.delete("reason");
+      setSearchParams(next, { replace: true });
+      void emailInbox.syncNow().catch(() => {});
+    } else if (googleStatus === "error") {
+      toast.error(reason ? `Email connection failed: ${reason}` : "Email connection failed");
+      const next = new URLSearchParams(searchParams);
+      next.delete("google");
+      next.delete("reason");
+      setSearchParams(next, { replace: true });
     }
-  }, []);
+  }, [searchParams, setSearchParams, emailInbox]);
 
-  // Play a short ding using WebAudio (no asset needed)
-  const playDing = useCallback(() => {
-    try {
-      const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
-      if (!AC) return;
-      const ctx = new AC();
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = "sine";
-      o.frequency.setValueAtTime(880, ctx.currentTime);
-      o.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.12);
-      g.gain.setValueAtTime(0.0001, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
-      o.connect(g); g.connect(ctx.destination);
-      o.start(); o.stop(ctx.currentTime + 0.4);
-      setTimeout(() => ctx.close().catch(() => {}), 600);
-    } catch {}
-  }, []);
+  const accountById = useMemo(
+    () => new Map(emailInbox.accounts.map((a) => [a.id, a])),
+    [emailInbox.accounts],
+  );
 
-  // Realtime: any new message bumps conversation list & if active, append
-  useEffect(() => {
-    if (!user?.id) return;
-    const ch = supabase
-      .channel("inbox-chat")
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_messages" }, (payload) => {
-        const m = payload.new as ChatMessage;
-        const fromMe = m.sender_id === user.id;
+  // Build chronologically sorted unified list matching Huly's NavigationClient merge pattern
+  const items = useMemo<UnifiedInboxItem[]>(() => {
+    const merged: UnifiedInboxItem[] = [];
+    const includeEmails = inboxFilter.stream === "all" || inboxFilter.stream === "emails";
+    const includeActivity =
+      (inboxFilter.stream === "all" || inboxFilter.stream === "activity") &&
+      !inboxFilter.accountId &&
+      !inboxFilter.starredOnly &&
+      !inboxFilter.showArchived;
 
-        setConversations((prev) => {
-          const idx = prev.findIndex((c) => c.id === m.conversation_id);
-          if (idx < 0) { fetchConversations(); return prev; }
-          const updated = { ...prev[idx], lastMessage: m.body, last_message_at: m.created_at };
-          return [updated, ...prev.filter((_, i) => i !== idx)];
+    if (includeEmails) {
+      for (const email of emailInbox.emails) {
+        if (inboxFilter.accountId && email.account_id !== inboxFilter.accountId) continue;
+        if (inboxFilter.showArchived) {
+          if (!email.is_archived) continue;
+        } else if (email.is_archived) {
+          continue;
+        }
+        if (inboxFilter.starredOnly && !email.is_starred) continue;
+        if (inboxFilter.unreadOnly && email.is_read) continue;
+        merged.push({
+          kind: "email",
+          id: email.id,
+          timestamp: email.received_at,
+          isRead: email.is_read,
+          email,
         });
-        if (m.conversation_id === activeConvoId) {
-          setMessages((prev) => prev.some((x) => x.id === m.id) ? prev : [...prev, m]);
-        }
-
-        // Sound + browser notification for incoming messages only
-        if (!fromMe) {
-          playDing();
-          const senderProf = profiles.find((p) => p.id === m.sender_id);
-          const senderLabel = senderProf?.name || "New message";
-          // Toast inside app
-          toast(senderLabel, { description: m.body.slice(0, 120) });
-          // Browser notification when tab not focused
-          if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
-            try {
-              const n = new Notification(senderLabel, { body: m.body.slice(0, 140), tag: m.conversation_id });
-              n.onclick = () => { window.focus(); setActiveConvoId(m.conversation_id); n.close(); };
-            } catch {}
-          }
-        }
-      })
-      .subscribe();
-    return () => { supabase.removeChannel(ch); };
-  }, [user?.id, activeConvoId, fetchConversations, profiles, playDing]);
-
-  // Load messages when activeConvo changes
-  useEffect(() => {
-    if (!activeConvoId) { setMessages([]); return; }
-    supabase
-      .from("chat_messages")
-      .select("*")
-      .eq("conversation_id", activeConvoId)
-      .order("created_at", { ascending: true })
-      .then(({ data }) => setMessages((data || []) as ChatMessage[]));
-  }, [activeConvoId]);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
-
-  const convoTitle = (c: Conversation) => {
-    if (c.title) return c.title;
-    if (c.is_group) return `Group (${c.participants.length})`;
-    const otherId = c.participants.find((id) => id !== user?.id);
-    return profiles.find((p) => p.id === otherId)?.name || "Direct message";
-  };
-
-  const sendMessage = async () => {
-    if (!draft.trim() || !activeConvoId || !user?.id) return;
-    const body = draft.trim();
-    setDraft("");
-    const { error } = await supabase.from("chat_messages").insert({
-      conversation_id: activeConvoId,
-      sender_id: user.id,
-      body,
-    });
-    if (error) { toast.error(error.message); setDraft(body); }
-  };
-
-  const startNewChat = async () => {
-    if (!user?.id) return;
-    if (newPicked.length === 0) return toast.error("Pick at least one person");
-    const isGroup = newPicked.length > 1;
-
-    // For DMs, look up existing 1:1 with the same other person
-    if (!isGroup) {
-      const otherId = newPicked[0];
-      const existing = conversations.find((c) => !c.is_group && c.participants.length === 2 && c.participants.includes(otherId) && c.participants.includes(user.id));
-      if (existing) {
-        setActiveConvoId(existing.id);
-        setShowNew(false); setNewPicked([]); setNewTitle(""); setNewSearch("");
-        return;
       }
     }
 
-    const { data: newConvoId, error } = await supabase.rpc("create_conversation_with_participants", {
-      _is_group: isGroup,
-      _title: isGroup ? (newTitle.trim() || null) : null,
-      _participant_ids: newPicked.filter((id) => id !== user.id),
-    });
-    if (error || !newConvoId) { toast.error(error?.message || "Failed to create chat"); return; }
+    if (includeActivity) {
+      for (const n of notifications) {
+        const isRead = Boolean(n.read_at);
+        if (inboxFilter.unreadOnly && isRead) continue;
+        merged.push({
+          kind: "notification",
+          id: n.id,
+          timestamp: n.created_at,
+          isRead,
+          notification: n,
+        });
+      }
+    }
 
-    setShowNew(false); setNewPicked([]); setNewTitle(""); setNewSearch("");
-    await fetchConversations();
-    setActiveConvoId(newConvoId as string);
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q
+      ? merged.filter((item) => {
+          if (item.kind === "email") {
+            const e = item.email;
+            return (
+              e.subject.toLowerCase().includes(q) ||
+              (e.sender_name || "").toLowerCase().includes(q) ||
+              e.sender_email.toLowerCase().includes(q) ||
+              (e.snippet || "").toLowerCase().includes(q)
+            );
+          }
+          const n = item.notification;
+          return (
+            n.title.toLowerCase().includes(q) ||
+            (n.body || "").toLowerCase().includes(q)
+          );
+        })
+      : merged;
+
+    filtered.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    return filtered;
+  }, [emailInbox.emails, notifications, inboxFilter, searchQuery]);
+
+  const itemKey = (item: UnifiedInboxItem) => `${item.kind}:${item.id}`;
+
+  const selectedItem = useMemo(
+    () => items.find((i) => itemKey(i) === selectedKey) ?? null,
+    [items, selectedKey],
+  );
+
+  // Auto-select first item on desktop when list changes and selection disappears
+  useEffect(() => {
+    if (items.length === 0) {
+      setSelectedKey(null);
+      return;
+    }
+    if (!selectedKey || !items.some((i) => itemKey(i) === selectedKey)) {
+      setSelectedKey(itemKey(items[0]));
+    }
+  }, [items, selectedKey]);
+
+  const handleSelectItem = useCallback(
+    (item: UnifiedInboxItem) => {
+      setSelectedKey(itemKey(item));
+      setMobileShowDetail(true);
+      if (item.kind === "email" && !item.email.is_read) {
+        void emailInbox.markEmailRead(item.email.id, true);
+      } else if (item.kind === "notification" && !item.notification.read_at) {
+        void markNotificationRead(item.notification.id);
+      }
+    },
+    [emailInbox, markNotificationRead],
+  );
+
+  // Huly-style keyboard triage on the Inbox list & reader (ArrowUp/Down/J/K, E/Backspace, U, S, T)
+  useEffect(() => {
+    if (inboxFilter.stream === "chat") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          Boolean(
+            target.closest(
+              'select, [role="combobox"], [role="listbox"], [role="menu"], [role="menuitem"], [role="dialog"], [aria-modal="true"]',
+            ),
+          ))
+      ) {
+        return;
+      }
+      if (items.length === 0) return;
+      const idx = selectedItem ? items.findIndex((i) => itemKey(i) === itemKey(selectedItem)) : -1;
+
+      const scrollKeyIntoView = (targetItem: UnifiedInboxItem) => {
+        const key = itemKey(targetItem);
+        const el = document.querySelector(`[data-inbox-key="${CSS.escape ? CSS.escape(key) : key}"]`);
+        if (el instanceof HTMLElement && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ block: "nearest" });
+        }
+      };
+
+      if (e.key === "ArrowDown" || e.key === "j") {
+        e.preventDefault();
+        const next = items[Math.min(idx + 1, items.length - 1)];
+        if (next) {
+          handleSelectItem(next);
+          scrollKeyIntoView(next);
+        }
+      } else if (e.key === "ArrowUp" || e.key === "k") {
+        e.preventDefault();
+        const prev = items[Math.max(idx - 1, 0)];
+        if (prev) {
+          handleSelectItem(prev);
+          scrollKeyIntoView(prev);
+        }
+      } else if (selectedItem?.kind === "email") {
+        const email = selectedItem.email;
+        if (e.key === "e" || e.key === "Backspace") {
+          e.preventDefault();
+          void emailInbox.archiveEmail(email.id, !email.is_archived);
+          toast.success(email.is_archived ? "Moved to Inbox" : "Archived");
+        } else if (e.key === "u") {
+          e.preventDefault();
+          void emailInbox.markEmailRead(email.id, !email.is_read);
+        } else if (e.key === "s") {
+          e.preventDefault();
+          void emailInbox.toggleEmailStar(email.id, !email.is_starred);
+        } else if (e.key === "t") {
+          e.preventDefault();
+          setTaskFromEmail(email);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inboxFilter.stream, items, selectedItem, emailInbox, handleSelectItem]);
+
+  if (inboxFilter.stream === "chat") {
+    return <TeamChatPanel />;
+  }
+
+  const activeAccount = inboxFilter.accountId ? accountById.get(inboxFilter.accountId) : undefined;
+  const headerTitle = activeAccount
+    ? activeAccount.display_name || activeAccount.email_address
+    : inboxFilter.showArchived
+      ? "Archived"
+      : inboxFilter.starredOnly
+        ? "Starred"
+        : inboxFilter.stream === "emails"
+          ? "Synced Emails"
+          : inboxFilter.stream === "activity"
+            ? "Activity & Alerts"
+            : "All Inbox";
+
+  const unreadInView = items.filter((i) => !i.isRead).length;
+
+  const handleSyncAll = async () => {
+    try {
+      const res = await emailInbox.syncNow(inboxFilter.accountId);
+      toast.success(
+        res.synced > 0
+          ? `Synced ${res.synced} new message${res.synced === 1 ? "" : "s"}`
+          : "All connected accounts are up to date",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to sync email");
+    }
   };
 
-  const filteredConvos = conversations.filter((c) => {
-    if (!convoSearch.trim()) return true;
-    const q = convoSearch.toLowerCase();
-    return convoTitle(c).toLowerCase().includes(q) || (c.lastMessage || "").toLowerCase().includes(q);
-  });
-
-  const filteredPeople = profiles.filter((p) => p.id !== user?.id && (
-    !newSearch.trim() || p.name.toLowerCase().includes(newSearch.toLowerCase()) || p.email.toLowerCase().includes(newSearch.toLowerCase())
-  ));
-
-  const activeConvo = conversations.find((c) => c.id === activeConvoId);
-  const senderName = (id: string) => profiles.find((p) => p.id === id)?.name || "Unknown";
-
-  const saveGroupTitle = async () => {
-    if (!activeConvo) return;
-    const newT = manageTitle.trim() || null;
-    const { error } = await supabase.from("conversations").update({ title: newT }).eq("id", activeConvo.id);
-    if (error) return toast.error(error.message);
-    setConversations((prev) => prev.map((c) => c.id === activeConvo.id ? { ...c, title: newT } : c));
-    toast.success("Group renamed");
-  };
-
-  const removeMember = async (uid: string) => {
-    if (!activeConvo) return;
-    if (uid === activeConvo.created_by) return toast.error("Can't remove the group creator");
-    const { error } = await supabase.from("conversation_participants").delete().eq("conversation_id", activeConvo.id).eq("user_id", uid);
-    if (error) return toast.error(error.message);
-    setConversations((prev) => prev.map((c) => c.id === activeConvo.id ? { ...c, participants: c.participants.filter((p) => p !== uid) } : c));
-    toast.success("Member removed");
-  };
-
-  const addMember = async (uid: string) => {
-    if (!activeConvo) return;
-    if (activeConvo.participants.includes(uid)) return;
-    const { error } = await supabase.from("conversation_participants").insert({ conversation_id: activeConvo.id, user_id: uid });
-    if (error) return toast.error(error.message);
-    setConversations((prev) => prev.map((c) => c.id === activeConvo.id ? { ...c, participants: [...c.participants, uid] } : c));
-    toast.success("Member added");
-  };
-
-  const deleteConversation = async (c: Conversation) => {
-    const { error } = await supabase.rpc("delete_conversation_cascade", { _conv_id: c.id });
-    if (error) return toast.error(error.message);
-    setConversations((prev) => prev.filter((x) => x.id !== c.id));
-    if (activeConvoId === c.id) setActiveConvoId(null);
-    setPendingDelete(null);
-    setShowManage(false);
-    toast.success("Chat deleted");
-  };
-
-  const leaveConversation = async (c: Conversation) => {
-    if (!user?.id) return;
-    const { error } = await supabase
-      .from("conversation_participants")
-      .delete()
-      .eq("conversation_id", c.id)
-      .eq("user_id", user.id);
-    if (error) return toast.error(error.message);
-    setConversations((prev) => prev.filter((x) => x.id !== c.id));
-    if (activeConvoId === c.id) setActiveConvoId(null);
-    setPendingLeave(null);
-    toast.success("Left chat");
+  const handleMarkAllRead = async () => {
+    const unreadEmailIds = items
+      .filter((i): i is Extract<UnifiedInboxItem, { kind: "email" }> => i.kind === "email" && !i.isRead)
+      .map((i) => i.email.id);
+    const unreadNotificationIds = items
+      .filter(
+        (i): i is Extract<UnifiedInboxItem, { kind: "notification" }> =>
+          i.kind === "notification" && !i.isRead,
+      )
+      .map((i) => i.notification.id);
+    await Promise.all([
+      unreadEmailIds.length ? emailInbox.markAllRead(unreadEmailIds) : Promise.resolve(),
+      ...unreadNotificationIds.map((id) => markNotificationRead(id)),
+    ]);
+    toast.success("Marked all visible items as read");
   };
 
   return (
-    <div className="h-[calc(100vh-4rem)] flex">
-      {/* Left: conversation list */}
-      <div className="w-72 border-r flex flex-col bg-card">
-        <div className="p-3 border-b space-y-2">
-          <div className="flex items-center justify-between">
-            <h1 className="text-sm font-bold text-foreground">Inbox</h1>
-            <Button size="sm" variant="default" className="h-7 px-2 text-xs" onClick={() => setShowNew(true)}>
-              <MessageSquarePlus className="h-3.5 w-3.5 mr-1" />New
-            </Button>
+    <div className="flex flex-1 min-h-0 overflow-hidden bg-background" data-testid="unified-inbox-page">
+      {/* Left: Huly Inbox List Pane */}
+      <section
+        aria-label="Inbox items"
+        className={cn(
+          "w-full md:w-[340px] lg:w-[380px] border-r bg-card flex flex-col shrink-0 min-h-0",
+          mobileShowDetail && "hidden md:flex",
+        )}
+      >
+        {/* Compact Huly InboxHeader */}
+        <header className="px-3.5 h-[52px] border-b flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-[15px] font-bold tracking-tight text-foreground truncate">
+              {headerTitle}
+            </h1>
+            {unreadInView > 0 && (
+              <span className="rounded-full border border-inbox-notify/45 bg-inbox-notify/12 text-foreground px-1.5 py-0.5 text-[10px] font-mono-num font-semibold">
+                {unreadInView}
+              </span>
+            )}
           </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-muted-foreground hover:text-foreground"
+              title="Sync email accounts"
+              aria-label="Sync email accounts"
+              disabled={emailInbox.syncing}
+              onClick={() => void handleSyncAll()}
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", emailInbox.syncing && "animate-spin")} />
+            </Button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                  aria-label="Inbox view options"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem
+                  onClick={() => setInboxFilter({ unreadOnly: !inboxFilter.unreadOnly })}
+                >
+                  <span className="flex-1">Unread only</span>
+                  {inboxFilter.unreadOnly && <Badge variant="secondary" className="text-[10px]">On</Badge>}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => setInboxFilter({ showArchived: !inboxFilter.showArchived })}
+                >
+                  <span className="flex-1">Show archived</span>
+                  {inboxFilter.showArchived && <Badge variant="secondary" className="text-[10px]">On</Badge>}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                  aria-label="Inbox actions"
+                >
+                  <MoreVertical className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onClick={() => void handleMarkAllRead()}>
+                  <CheckCheck className="h-3.5 w-3.5 mr-2" />
+                  Mark all read
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={openConnectEmail}>
+                  <Plus className="h-3.5 w-3.5 mr-2" />
+                  Connect email account
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => navigate("/integrations?section=email")}>
+                  <Mail className="h-3.5 w-3.5 mr-2" />
+                  Manage integrations
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </header>
+
+        {/* Search + inline stream tabs (helpful on tablet/mobile when Secondary Sidebar is closed) */}
+        <div className="p-2.5 border-b space-y-2 shrink-0">
           <div className="relative">
-            <Search className="h-3 w-3 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
-              value={convoSearch}
-              onChange={(e) => setConvoSearch(e.target.value)}
-              placeholder="Search chats..."
-              className="h-7 text-xs pl-7"
+              aria-label="Filter inbox messages"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter subject, sender, content…"
+              className="h-8 text-xs pl-8 bg-background"
             />
           </div>
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "emails", label: "Emails" },
+                { id: "activity", label: "Activity" },
+                { id: "chat", label: "Chat" },
+              ] as const
+            ).map((tab) => {
+              const active = inboxFilter.stream === tab.id && !inboxFilter.accountId;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    setInboxFilter({
+                      stream: tab.id,
+                      accountId: null,
+                      showArchived: false,
+                      starredOnly: false,
+                    })
+                  }
+                  className={cn(
+                    "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer",
+                    active
+                      ? "bg-primary/12 text-primary font-semibold"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              data-testid="inbox-unread-toggle"
+              aria-pressed={inboxFilter.unreadOnly}
+              onClick={() => setInboxFilter({ unreadOnly: !inboxFilter.unreadOnly })}
+              className={cn(
+                "ml-auto px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer border",
+                inboxFilter.unreadOnly
+                  ? "bg-inbox-notify/12 text-foreground border-inbox-notify/50 font-semibold"
+                  : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              Unread
+            </button>
+            {emailInbox.accounts.length === 0 && (
+              <button
+                type="button"
+                onClick={openConnectEmail}
+                className="px-2 py-1 rounded-md text-[11px] font-medium text-primary hover:bg-primary/10 whitespace-nowrap cursor-pointer flex items-center gap-1"
+              >
+                <Plus className="h-3 w-3" />
+                Connect mail
+              </button>
+            )}
+          </div>
         </div>
-        <div className="flex-1 overflow-y-auto">
-          {loading ? (
-            <p className="text-xs text-muted-foreground p-4">Loading…</p>
-          ) : filteredConvos.length === 0 ? (
-            <div className="text-center p-6">
-              <MessageCircle className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
-              <p className="text-xs text-muted-foreground">No conversations yet</p>
-              <Button size="sm" variant="link" className="text-xs mt-1" onClick={() => setShowNew(true)}>Start one</Button>
+
+        {/* Scrollable Huly InboxCard stream */}
+        <div ref={listContainerRef} className="flex-1 overflow-y-auto divide-y divide-border/70">
+          {emailInbox.loading ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">Loading inbox…</div>
+          ) : items.length === 0 ? (
+            <div className="p-6 text-center space-y-3">
+              <div className="h-10 w-10 rounded-xl bg-muted flex items-center justify-center mx-auto">
+                <Inbox className="h-5 w-5 text-muted-foreground" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-foreground">
+                  {inboxFilter.showArchived
+                    ? "No archived messages"
+                    : emailInbox.accounts.length === 0 && inboxFilter.stream !== "activity"
+                      ? "Connect your email to get started"
+                      : "Inbox is clear"}
+                </p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {emailInbox.accounts.length === 0 && inboxFilter.stream !== "activity"
+                    ? "Connect Gmail or any IMAP mailbox to sync messages directly into TaskFlow."
+                    : "You don’t have any messages matching this view."}
+                </p>
+              </div>
+              {emailInbox.accounts.length === 0 && (
+                <Button size="sm" className="h-8 text-xs" onClick={openConnectEmail}>
+                  <Plus className="h-3.5 w-3.5 mr-1" />
+                  Connect email account
+                </Button>
+              )}
             </div>
           ) : (
-            filteredConvos.map((c) => {
-              const isCreator = c.created_by === user?.id;
+            items.map((item) => {
+              const key = itemKey(item);
+              const selected = selectedKey === key;
+
+              if (item.kind === "email") {
+                const email = item.email;
+                const acc = accountById.get(email.account_id);
+                return (
+                  <div
+                    key={key}
+                    data-inbox-key={key}
+                    data-testid={`inbox-item-${email.id}`}
+                    className={cn(
+                      "group relative transition-colors select-none",
+                      selected ? "bg-accent/70" : "hover:bg-muted/50",
+                    )}
+                  >
+                    {selected && (
+                      <span
+                        aria-hidden
+                        className="absolute left-0 top-0 bottom-0 w-[3px] bg-primary"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectItem(item)}
+                      className="w-full text-left px-3.5 py-3 pr-11 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <div className="relative mt-0.5 shrink-0">
+                          <div className="h-8 w-8 rounded-full bg-primary/12 text-primary text-[11px] font-semibold flex items-center justify-center">
+                            {senderInitials(email.sender_name, email.sender_email)}
+                          </div>
+                          {!email.is_read && (
+                            <span
+                              aria-label="Unread"
+                              className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-inbox-notify ring-2 ring-card"
+                            />
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={cn(
+                                "text-xs truncate",
+                                email.is_read
+                                  ? "font-medium text-foreground/80"
+                                  : "font-semibold text-foreground",
+                              )}
+                            >
+                              {email.sender_name || email.sender_email}
+                            </span>
+                            <span className="text-[10px] font-mono-num text-muted-foreground shrink-0">
+                              {shortDate(email.received_at)}
+                            </span>
+                          </div>
+
+                          <p
+                            className={cn(
+                              "text-[13px] truncate leading-snug",
+                              email.is_read
+                                ? "font-normal text-foreground/85"
+                                : "font-semibold text-foreground",
+                            )}
+                          >
+                            {email.subject}
+                          </p>
+
+                          <p className="text-xs text-muted-foreground line-clamp-1">
+                            {email.snippet || email.body_text || "No preview"}
+                          </p>
+
+                          <div className="flex items-center gap-1.5 pt-1">
+                            <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              <Mail className="h-2.5 w-2.5" />
+                              {acc?.provider === "gmail_oauth" ? "Gmail" : "Mail"}
+                            </span>
+                            {email.has_attachments && (
+                              <Paperclip className="h-3 w-3 text-muted-foreground" aria-label="Has attachments" />
+                            )}
+                            {email.is_starred && (
+                              <Star className="h-3 w-3 fill-warning text-warning" aria-label="Starred" />
+                            )}
+                            {email.linked_task_id && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-success/12 px-1.5 py-0.5 text-[10px] font-medium text-success">
+                                <CheckSquare className="h-2.5 w-2.5" />
+                                Task
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+
+                    {/* Sibling 1-click done control (24x24px hit target, never nested inside a button role) */}
+                    <button
+                      type="button"
+                      data-testid={`inbox-done-${email.id}`}
+                      title={email.is_archived ? "Restore to Inbox" : "Mark done & archive"}
+                      aria-label={email.is_archived ? "Restore to Inbox" : "Mark done and archive"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void emailInbox.markEmailRead(email.id, true);
+                        void emailInbox.archiveEmail(email.id, !email.is_archived);
+                        toast.success(email.is_archived ? "Restored to Inbox" : "Marked done");
+                      }}
+                      className={cn(
+                        "absolute right-2.5 top-2.5 h-6 w-6 rounded-full border flex items-center justify-center transition-colors cursor-pointer",
+                        email.is_archived
+                          ? "border-success bg-success/15 text-success"
+                          : "border-border/90 text-transparent hover:border-success hover:text-success hover:bg-success/10",
+                      )}
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+
+                    {/* Hover quick actions (sibling controls: star/archive) */}
+                    <div className="absolute right-2 bottom-2 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 rounded-md bg-muted/95 p-0.5">
+                      <button
+                        type="button"
+                        title={email.is_starred ? "Unstar" : "Star"}
+                        aria-label={email.is_starred ? "Unstar email" : "Star email"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void emailInbox.toggleEmailStar(email.id, !email.is_starred);
+                        }}
+                        className="h-6 w-6 flex items-center justify-center rounded hover:bg-muted cursor-pointer"
+                      >
+                        <Star
+                          className={cn(
+                            "h-3 w-3",
+                            email.is_starred ? "fill-warning text-warning" : "text-muted-foreground",
+                          )}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        title={email.is_archived ? "Unarchive" : "Archive"}
+                        aria-label={email.is_archived ? "Unarchive email" : "Archive email"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void emailInbox.archiveEmail(email.id, !email.is_archived);
+                          toast.success(email.is_archived ? "Moved to Inbox" : "Archived");
+                        }}
+                        className="h-6 w-6 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        {email.is_archived ? (
+                          <ArchiveRestore className="h-3 w-3" />
+                        ) : (
+                          <Archive className="h-3 w-3" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              // In-app activity notification card
+              const n = item.notification;
               return (
                 <div
-                  key={c.id}
-                  className={`group relative w-full border-b hover:bg-muted/40 transition-colors ${activeConvoId === c.id ? "bg-muted" : ""}`}
+                  key={key}
+                  data-inbox-key={key}
+                  className={cn(
+                    "relative transition-colors select-none",
+                    selected ? "bg-accent/70" : "hover:bg-muted/50",
+                  )}
                 >
+                  {selected && (
+                    <span
+                      aria-hidden
+                      className="absolute left-0 top-0 bottom-0 w-[3px] bg-primary"
+                    />
+                  )}
                   <button
-                    onClick={() => setActiveConvoId(c.id)}
-                    className="w-full text-left px-3 py-2.5 pr-9"
+                    type="button"
+                    onClick={() => handleSelectItem(item)}
+                    className={cn(
+                      "w-full text-left px-3.5 py-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50",
+                      !item.isRead && "pr-11",
+                    )}
                   >
-                    <div className="flex items-center gap-2">
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center text-[10px] font-semibold shrink-0 ${c.is_group ? "bg-primary/20 text-primary" : "bg-muted text-muted-foreground"}`}>
-                        {c.is_group ? <Users className="h-3.5 w-3.5" /> : initials(convoTitle(c))}
+                    <div className="flex items-start gap-2.5">
+                      <div className="relative mt-0.5 shrink-0">
+                        <div className="h-8 w-8 rounded-full bg-muted text-foreground flex items-center justify-center">
+                          <Bell className="h-3.5 w-3.5" />
+                        </div>
+                        {!item.isRead && (
+                          <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-inbox-notify ring-2 ring-card" />
+                        )}
                       </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-foreground truncate">{convoTitle(c)}</p>
-                        <p className="text-[11px] text-muted-foreground truncate">{c.lastMessage || "No messages yet"}</p>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium capitalize text-muted-foreground truncate">
+                            {n.notification_type.replace(/_/g, " ")}
+                          </span>
+                          <span className="text-[10px] font-mono-num text-muted-foreground shrink-0">
+                            {shortDate(n.created_at)}
+                          </span>
+                        </div>
+                        <p
+                          className={cn(
+                            "text-[13px] leading-snug line-clamp-2",
+                            item.isRead ? "font-normal text-foreground/85" : "font-semibold text-foreground",
+                          )}
+                        >
+                          {n.title}
+                        </p>
+                        {n.body && (
+                          <p className="text-xs text-muted-foreground line-clamp-1">{n.body}</p>
+                        )}
                       </div>
                     </div>
                   </button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 h-6 w-6 opacity-0 group-hover:opacity-100 text-destructive hover:bg-destructive/10"
-                    title={isCreator ? "Delete chat" : "Leave chat"}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (isCreator) setPendingDelete(c);
-                      else setPendingLeave(c);
-                    }}
-                  >
-                    {isCreator ? <Trash2 className="h-3 w-3" /> : <LogOut className="h-3 w-3" />}
-                  </Button>
+                  {!item.isRead && (
+                    <button
+                      type="button"
+                      title="Mark as read"
+                      aria-label="Mark notification as read"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void markNotificationRead(n.id);
+                      }}
+                      className="absolute right-2.5 top-2.5 h-6 w-6 rounded-full border border-border/90 text-transparent hover:border-success hover:text-success hover:bg-success/10 flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
               );
             })
           )}
         </div>
-      </div>
 
-      {/* Right: messages */}
-      <div className="flex-1 flex flex-col">
-        {!activeConvo ? (
-          <div className="flex-1 flex items-center justify-center text-center p-8">
-            <div>
-              <MessageCircle className="h-10 w-10 text-muted-foreground mx-auto mb-3" />
-              <p className="text-sm font-medium text-foreground">Pick a conversation</p>
-              <p className="text-xs text-muted-foreground mt-1">Or start a new one with anyone on the team</p>
-            </div>
+        {/* Footer keyboard hints */}
+        <div className="hidden md:flex items-center justify-between px-3 py-1.5 border-t text-[11px] text-muted-foreground shrink-0">
+          <div className="inline-flex items-center gap-2.5 flex-wrap">
+            <Keyboard className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span><kbd className="huly-kbd">↑/↓</kbd> navigate</span>
+            <span><kbd className="huly-kbd">E</kbd> archive</span>
+            <span><kbd className="huly-kbd">U</kbd> unread</span>
+            <span><kbd className="huly-kbd">T</kbd> create task</span>
           </div>
-        ) : (
-          <>
-            <div className="px-4 py-3 border-b bg-card flex items-center gap-2">
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-[10px] font-semibold ${activeConvo.is_group ? "bg-primary/20 text-primary" : "bg-muted text-muted-foreground"}`}>
-                {activeConvo.is_group ? <Users className="h-3.5 w-3.5" /> : initials(convoTitle(activeConvo))}
+          <span className="font-mono-num">{items.length}</span>
+        </div>
+      </section>
+
+      {/* Right: Huly Detail / Reader Pane */}
+      <section
+        aria-label="Message details"
+        className={cn(
+          "flex-1 min-w-0 flex flex-col bg-background min-h-0",
+          !mobileShowDetail && "hidden md:flex",
+        )}
+      >
+        {selectedItem?.kind === "email" ? (
+          <EmailMessageReader
+            key={selectedItem.email.id}
+            email={selectedItem.email}
+            account={accountById.get(selectedItem.email.account_id)}
+            onBack={() => setMobileShowDetail(false)}
+            onToggleRead={(e) => emailInbox.markEmailRead(e.id, !e.is_read)}
+            onToggleStar={(e) => emailInbox.toggleEmailStar(e.id, !e.is_starred)}
+            onToggleArchive={async (e) => {
+              await emailInbox.archiveEmail(e.id, !e.is_archived);
+              toast.success(e.is_archived ? "Moved to Inbox" : "Archived");
+            }}
+            onCreateTaskFromEmail={(e) => setTaskFromEmail(e)}
+            onSendReply={(e, body) => emailInbox.replyToEmail(e, body)}
+          />
+        ) : selectedItem?.kind === "notification" ? (
+          <div className="flex flex-1 flex-col min-h-0">
+            <div className="px-4 h-[52px] border-b bg-card flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="md:hidden h-8 px-2 text-xs"
+                  onClick={() => setMobileShowDetail(false)}
+                >
+                  Back
+                </Button>
+                <Badge variant="secondary" className="text-[11px] capitalize">
+                  {selectedItem.notification.notification_type.replace(/_/g, " ")}
+                </Badge>
               </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-foreground truncate">{convoTitle(activeConvo)}</p>
-                {activeConvo.is_group && (
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    {activeConvo.participants.map((id) => senderName(id)).join(", ")}
-                  </p>
-                )}
-              </div>
-              {activeConvo.is_group && activeConvo.created_by === user?.id && (
+              {selectedItem.notification.action_url && (
                 <Button
                   size="sm"
-                  variant="outline"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => { setManageTitle(activeConvo.title || ""); setShowManage(true); }}
+                  className="h-8 text-xs"
+                  onClick={() =>
+                    navigate(notificationActionToPath(selectedItem.notification.action_url!))
+                  }
                 >
-                  <Settings2 className="h-3.5 w-3.5 mr-1" />Manage
+                  Open in TaskFlow
+                  <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
                 </Button>
               )}
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-background">
-              {messages.length === 0 ? (
-                <p className="text-xs text-muted-foreground text-center py-8">No messages yet — say hi 👋</p>
-              ) : messages.map((m) => {
-                const isMe = m.sender_id === user?.id;
-                return (
-                  <div key={m.id} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
-                    <div className={`max-w-[70%] ${isMe ? "items-end" : "items-start"} flex flex-col gap-0.5`}>
-                      {!isMe && activeConvo.is_group && (
-                        <span className="text-[10px] text-muted-foreground px-2">{senderName(m.sender_id)}</span>
-                      )}
-                      <div className={`px-3 py-2 rounded-lg text-sm ${isMe ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
-                        {m.body}
-                      </div>
-                      <span className="text-[10px] text-muted-foreground px-2">
-                        {formatTimeIST(m.created_at)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-              <div ref={messagesEndRef} />
-            </div>
-            <div className="p-3 border-t bg-card flex gap-2">
-              <Textarea
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
-                }}
-                placeholder="Type a message... (Enter to send, Shift+Enter for newline)"
-                className="resize-none min-h-[40px] max-h-32 text-sm"
-                rows={1}
-              />
-              <Button onClick={sendMessage} disabled={!draft.trim()} size="icon">
-                <Send className="h-4 w-4" />
-              </Button>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* New chat dialog */}
-      <Dialog open={showNew} onOpenChange={(o) => { if (!o) { setShowNew(false); setNewPicked([]); setNewTitle(""); setNewSearch(""); } }}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Start a new chat</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <p className="text-xs text-muted-foreground">
-              Pick one person for a direct message, or multiple to start a group chat.
-            </p>
-            <div className="relative">
-              <Search className="h-3 w-3 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={newSearch}
-                onChange={(e) => setNewSearch(e.target.value)}
-                placeholder="Search team members..."
-                className="h-8 text-xs pl-7"
-              />
-            </div>
-            {newPicked.length > 1 && (
-              <div className="space-y-1">
-                <Label className="text-xs">Group name (optional)</Label>
-                <Input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="e.g. Myntra Ops" className="h-8 text-xs" />
+            <div className="flex-1 overflow-y-auto p-6">
+              <div className="max-w-2xl rounded-lg border bg-card p-5 space-y-3">
+                <div className="flex items-start justify-between gap-4">
+                  <h2 className="text-lg font-bold text-foreground leading-snug">
+                    {selectedItem.notification.title}
+                  </h2>
+                  <span className="text-xs font-mono-num text-muted-foreground shrink-0">
+                    {formatDateIST(selectedItem.notification.created_at, {
+                      day: "numeric",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </div>
+                {selectedItem.notification.body && (
+                  <p className="text-sm text-foreground/85 leading-relaxed whitespace-pre-wrap">
+                    {selectedItem.notification.body}
+                  </p>
+                )}
               </div>
-            )}
-            {newPicked.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {newPicked.map((id) => {
-                  const p = profiles.find((x) => x.id === id);
-                  return (
-                    <Badge key={id} variant="secondary" className="text-[10px] cursor-pointer" onClick={() => setNewPicked((prev) => prev.filter((x) => x !== id))}>
-                      {p?.name || "?"} ✕
-                    </Badge>
-                  );
-                })}
-              </div>
-            )}
-            <div className="max-h-64 overflow-y-auto border rounded-md divide-y">
-              {filteredPeople.length === 0 ? (
-                <p className="text-xs text-muted-foreground p-3 text-center">No team members found</p>
-              ) : filteredPeople.map((p) => {
-                const picked = newPicked.includes(p.id);
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => setNewPicked((prev) => picked ? prev.filter((x) => x !== p.id) : [...prev, p.id])}
-                    className={`w-full text-left px-3 py-2 hover:bg-muted/40 flex items-center gap-2 ${picked ? "bg-primary/5" : ""}`}
-                  >
-                    <div className="w-7 h-7 rounded-full bg-muted flex items-center justify-center text-[10px] font-semibold text-muted-foreground shrink-0">
-                      {initials(p.name)}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-foreground truncate">{p.name}</p>
-                      <p className="text-[10px] text-muted-foreground truncate">{p.email}</p>
-                    </div>
-                    {picked && <Badge variant="default" className="text-[10px]">Selected</Badge>}
-                  </button>
-                );
-              })}
             </div>
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setShowNew(false); setNewPicked([]); setNewTitle(""); setNewSearch(""); }}>Cancel</Button>
-            <Button onClick={startNewChat} disabled={newPicked.length === 0}>
-              {newPicked.length > 1 ? `Create group (${newPicked.length})` : "Start chat"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Manage group dialog (creator only) */}
-      <Dialog open={showManage} onOpenChange={setShowManage}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Manage group</DialogTitle>
-          </DialogHeader>
-          {activeConvo && (
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <Label className="text-xs flex items-center gap-1"><Pencil className="h-3 w-3" />Group name</Label>
-                <div className="flex gap-2">
-                  <Input value={manageTitle} onChange={(e) => setManageTitle(e.target.value)} placeholder="e.g. Myntra Ops" className="h-8 text-xs" />
-                  <Button size="sm" onClick={saveGroupTitle} className="h-8">Save</Button>
-                </div>
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+            <div className="max-w-sm space-y-4">
+              <div className="h-12 w-12 rounded-xl bg-card border flex items-center justify-center mx-auto">
+                <Mail className="h-6 w-6 text-primary" />
               </div>
-
               <div className="space-y-1">
-                <Label className="text-xs">Members ({activeConvo.participants.length})</Label>
-                <div className="border rounded-md divide-y max-h-48 overflow-y-auto">
-                  {activeConvo.participants.map((pid) => {
-                    const p = profiles.find((x) => x.id === pid);
-                    const isCreator = pid === activeConvo.created_by;
-                    return (
-                      <div key={pid} className="px-2 py-1.5 flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-full bg-muted flex items-center justify-center text-[9px] font-semibold">{initials(p?.name)}</div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs font-medium text-foreground truncate">{p?.name || "Unknown"}{isCreator && <span className="text-[10px] text-muted-foreground ml-1">(creator)</span>}</p>
-                        </div>
-                        {!isCreator && (
-                          <Button size="sm" variant="ghost" className="h-6 px-2 text-[10px] text-destructive" onClick={() => removeMember(pid)}>
-                            <UserMinus className="h-3 w-3" />
-                          </Button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                <h2 className="text-base font-semibold text-foreground">
+                  {emailInbox.accounts.length === 0
+                    ? "Your unified TaskFlow Inbox"
+                    : "Select a message to read"}
+                </h2>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {emailInbox.accounts.length === 0
+                    ? "Connect Gmail or an IMAP email account to sync incoming messages, reply in context, and convert emails into tracked tasks."
+                    : "Pick any email or activity update on the left, or press ↑ / ↓ to triage with your keyboard."}
+                </p>
               </div>
-
-              <div className="space-y-1">
-                <Label className="text-xs flex items-center gap-1"><UserPlus className="h-3 w-3" />Add members</Label>
-                <Input value={manageAddSearch} onChange={(e) => setManageAddSearch(e.target.value)} placeholder="Search team..." className="h-8 text-xs" />
-                <div className="border rounded-md divide-y max-h-48 overflow-y-auto">
-                  {profiles
-                    .filter((p) => !activeConvo.participants.includes(p.id) && (!manageAddSearch.trim() || p.name.toLowerCase().includes(manageAddSearch.toLowerCase())))
-                    .slice(0, 50)
-                    .map((p) => (
-                      <button key={p.id} onClick={() => addMember(p.id)} className="w-full text-left px-2 py-1.5 hover:bg-muted/40 flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-full bg-muted flex items-center justify-center text-[9px] font-semibold">{initials(p.name)}</div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs font-medium text-foreground truncate">{p.name}</p>
-                          <p className="text-[10px] text-muted-foreground truncate">{p.email}</p>
-                        </div>
-                        <UserPlus className="h-3.5 w-3.5 text-primary" />
-                      </button>
-                    ))}
-                </div>
+              <div className="flex items-center justify-center gap-2 flex-wrap">
+                <Button size="sm" onClick={openConnectEmail}>
+                  <Plus className="h-3.5 w-3.5 mr-1.5" />
+                  Connect email account
+                </Button>
+                {emailInbox.backendMode === "local_preview" && emailInbox.accounts.length === 0 && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      await emailInbox.connectPreviewMailbox("ops@youthnic.shop", "Youthnic Ops");
+                      toast.success("Synced preview mailbox");
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+                    Try sample sync
+                  </Button>
+                )}
               </div>
             </div>
-          )}
-          <DialogFooter className="sm:justify-between">
-            {activeConvo && activeConvo.created_by === user?.id && (
-              <Button variant="destructive" size="sm" onClick={() => setPendingDelete(activeConvo)}>
-                <Trash2 className="h-3.5 w-3.5 mr-1" />Delete chat
-              </Button>
-            )}
-            <Button variant="outline" onClick={() => setShowManage(false)}>Done</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+        )}
+      </section>
 
-      {/* Delete confirm */}
-      <AlertDialog open={!!pendingDelete} onOpenChange={(o) => !o && setPendingDelete(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this chat?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently removes the conversation and all messages for everyone. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => pendingDelete && deleteConversation(pendingDelete)}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Leave confirm */}
-      <AlertDialog open={!!pendingLeave} onOpenChange={(o) => !o && setPendingLeave(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Leave this chat?</AlertDialogTitle>
-            <AlertDialogDescription>
-              You'll stop receiving messages from this conversation. The chat itself isn't deleted.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => pendingLeave && leaveConversation(pendingLeave)}>
-              Leave
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {taskFromEmail && (
+        <CreateTaskModal
+          initialTitle={taskFromEmail.subject}
+          initialDescription={[
+            `From: ${taskFromEmail.sender_name ? `${taskFromEmail.sender_name} <${taskFromEmail.sender_email}>` : taskFromEmail.sender_email}`,
+            "",
+            (taskFromEmail.body_text || taskFromEmail.snippet || "").slice(0, 1200),
+          ].join("\n")}
+          onClose={() => setTaskFromEmail(null)}
+          onCreated={(createdTaskId) => {
+            if (createdTaskId) {
+              void emailInbox.linkEmailToTask(taskFromEmail.id, createdTaskId);
+            }
+            setTaskFromEmail(null);
+          }}
+        />
+      )}
     </div>
   );
 };

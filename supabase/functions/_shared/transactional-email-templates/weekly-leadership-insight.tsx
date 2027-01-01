@@ -4,7 +4,8 @@ import { Button, Heading, Text, Section } from 'npm:@react-email/components@0.0.
 import type { TemplateEntry } from './registry.ts'
 import {
   EmailShell, h1, text, mutedText, button, APP_URL, colors,
-  StatRow, InsightCard, ProgressBar,
+  StatRow, InsightCard, ProgressBar, DateWiseBarChart, PriorityDistributionChart,
+  type DateWiseBarPoint,
 } from './_layout.tsx'
 
 interface DeptRow {
@@ -32,6 +33,8 @@ interface Props {
   totalCompleted?: number
   totalDoneThisWeek?: number
   companyCompletionPct?: number
+  dailyTrend?: DateWiseBarPoint[]
+  priorityCounts?: { p0: number; p1: number; p2: number; p3: number }
   departments?: DeptRow[]
   topPerformers?: string[]
   needsAttention?: string[]
@@ -50,6 +53,8 @@ const WeeklyLeadershipInsightEmail = ({
   totalCompleted = 0,
   totalDoneThisWeek = 0,
   companyCompletionPct = 0,
+  dailyTrend = [],
+  priorityCounts,
   departments = [],
   topPerformers = [],
   needsAttention = [],
@@ -83,6 +88,26 @@ const WeeklyLeadershipInsightEmail = ({
     <Text style={{ ...mutedText, margin: '0 0 12px' }}>
       Lifetime completed across the org: <strong style={{ color: colors.text }}>{totalCompleted}</strong>
     </Text>
+
+    {dailyTrend.length > 0 && (
+      <DateWiseBarChart
+        title="Date-wise activity (last 7 days)"
+        subtitle="Tasks created vs completed each day across the organization"
+        days={dailyTrend}
+        primaryLabel="Created"
+        secondaryLabel="Completed"
+      />
+    )}
+
+    {priorityCounts && (
+      <PriorityDistributionChart
+        title="Open work by priority (P0 to P3)"
+        p0={priorityCounts.p0}
+        p1={priorityCounts.p1}
+        p2={priorityCounts.p2}
+        p3={priorityCounts.p3}
+      />
+    )}
 
     {topPerformers.length > 0 && (
       <InsightCard
@@ -189,6 +214,16 @@ export const template = {
     totalCompleted: 66,
     totalDoneThisWeek: 12,
     companyCompletionPct: 74,
+    dailyTrend: [
+      { dateLabel: '25 Jul', primary: 4, secondary: 3 },
+      { dateLabel: '26 Jul', primary: 2, secondary: 1 },
+      { dateLabel: '27 Jul', primary: 5, secondary: 4 },
+      { dateLabel: '28 Jul', primary: 6, secondary: 5, overdue: 1 },
+      { dateLabel: '29 Jul', primary: 3, secondary: 4 },
+      { dateLabel: '30 Jul', primary: 5, secondary: 6 },
+      { dateLabel: '31 Jul', primary: 4, secondary: 5 },
+    ],
+    priorityCounts: { p0: 3, p1: 7, p2: 10, p3: 4 },
     departments: [
       { name: 'Exports', total: 12, overdue: 3, dueSoon: 2, completed: 20, completionPct: 62, doneThisWeek: 4 },
       { name: 'Operations', total: 8, overdue: 1, dueSoon: 1, completed: 30, completionPct: 79, doneThisWeek: 6 },

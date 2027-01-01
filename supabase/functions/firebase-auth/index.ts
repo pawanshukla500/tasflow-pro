@@ -80,11 +80,20 @@ Deno.serve(async (req) => {
       }
     }
 
+    const { data: existingProfile } = await admin
+      .from("profiles")
+      .select("avatar_url")
+      .eq("id", supabaseUserId)
+      .maybeSingle();
+
     await admin.from("profiles").upsert({
       id: supabaseUserId,
       email,
       name: firebaseUser.name || email.split("@")[0],
       firebase_uid: firebaseUser.uid,
+      ...(!existingProfile?.avatar_url && firebaseUser.photoUrl
+        ? { avatar_url: firebaseUser.photoUrl }
+        : {}),
     }, { onConflict: "id" });
 
     const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({

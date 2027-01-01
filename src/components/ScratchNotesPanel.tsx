@@ -41,20 +41,22 @@ export function ScratchNotesPanel({ compact = false }: { compact?: boolean }) {
   const [polishingId, setPolishingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const userId = user?.id;
+
   const fetchNotes = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
     setLoading(true);
     setLoadError(null);
     const nowIso = new Date().toISOString();
     await supabase
       .from("user_scratch_notes")
       .delete()
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .lt("expires_at", nowIso);
     const { data, error } = await supabase
       .from("user_scratch_notes")
       .select("id, content, polished_content, created_at, updated_at, expires_at")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .gt("expires_at", nowIso)
       .order("expires_at", { ascending: true })
       .limit(compact ? 5 : 50);
@@ -65,7 +67,7 @@ export function ScratchNotesPanel({ compact = false }: { compact?: boolean }) {
       setNotes(data || []);
     }
     setLoading(false);
-  }, [user, compact]);
+  }, [userId, compact]);
 
   useEffect(() => { fetchNotes(); }, [fetchNotes]);
 

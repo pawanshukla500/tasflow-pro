@@ -6,6 +6,10 @@ import {
   updatePassword,
   reauthenticateWithCredential,
   EmailAuthProvider,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   onAuthStateChanged,
   type User as FirebaseUser,
 } from "firebase/auth";
@@ -20,6 +24,60 @@ export async function firebaseSignIn(email: string, password: string): Promise<F
   if (!a) throw new Error("Firebase Auth is not configured. Check VITE_FIREBASE_* in .env");
   const cred = await signInWithEmailAndPassword(a, normalizeEmail(email), password);
   return cred.user;
+}
+
+/**
+ * Sign in with any Google / Gmail account via Firebase Auth GoogleAuthProvider.
+ * Falls back to redirect flow automatically if the browser blocks popups.
+ */
+export async function firebaseSignInWithGoogle(options?: {
+  loginHint?: string;
+}): Promise<FirebaseUser | null> {
+  const a = getFirebaseAuth();
+  if (!a) throw new Error("Firebase Auth is not configured. Check VITE_FIREBASE_* in .env");
+  const provider = new GoogleAuthProvider();
+  provider.addScope("email");
+  provider.addScope("profile");
+  provider.setCustomParameters({
+    prompt: "select_account",
+    ...(options?.loginHint ? { login_hint: options.loginHint } : {}),
+  });
+  try {
+    const cred = await signInWithPopup(a, provider);
+    return cred.user;
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === "auth/popup-blocked") {
+      await signInWithRedirect(a, provider);
+      return null;
+    }
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+      throw new Error("Google sign-in was cancelled before completing.");
+    }
+    if (code === "auth/operation-not-allowed") {
+      throw new Error(
+        "Google Sign-In is disabled in Firebase Console. Enable Google under Authentication > Sign-in method.",
+      );
+    }
+    if (code === "auth/unauthorized-domain") {
+      throw new Error(
+        `Domain "${window.location.hostname}" is not authorized in Firebase Auth > Settings > Authorized domains.`,
+      );
+    }
+    throw err;
+  }
+}
+
+/** Complete a redirect-based Google sign-in if returning from signInWithRedirect. */
+export async function consumeFirebaseGoogleRedirectResult(): Promise<FirebaseUser | null> {
+  const a = getFirebaseAuth();
+  if (!a) return null;
+  try {
+    const result = await getRedirectResult(a);
+    return result?.user ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function firebaseSignUp(email: string, password: string, displayName: string): Promise<FirebaseUser> {

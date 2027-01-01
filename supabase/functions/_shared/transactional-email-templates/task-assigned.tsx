@@ -15,10 +15,13 @@ interface Props {
 }
 
 const priorityColor: Record<string, string> = {
-  critical: colors.danger, high: colors.warning, medium: colors.primary, low: colors.muted,
+  critical: colors.danger, urgent: colors.danger, high: colors.warning, medium: colors.info, low: colors.neutral,
+}
+const priorityLabel: Record<string, string> = {
+  critical: 'P0 Critical', urgent: 'P0 Critical', high: 'P1 High', medium: 'P2 Standard', low: 'P3 Low',
 }
 
-/** Sent whenever a teammate is assigned on create (honors notification preferences). */
+/** Sent whenever a teammate is assigned on create or reassignment (honors notification preferences). */
 const TaskAssignedEmail = ({ recipientName, taskTitle, taskDescription, priority, dueDate, assignedBy, taskId }: Props) => {
   const deepLink = taskId ? `${APP_URL}/my-tasks?task=${taskId}` : `${APP_URL}/my-tasks`
   return (
@@ -35,7 +38,11 @@ const TaskAssignedEmail = ({ recipientName, taskTitle, taskDescription, priority
       <EmailDetailCard title="Task details">
         <DetailRow label="Task" value={taskTitle || 'Untitled task'} />
         {taskDescription && <Text style={{ ...text, fontSize: '13px', color: colors.muted }}>{taskDescription}</Text>}
-        <DetailRow label="Priority" value={priority} accent={priority ? priorityColor[priority] : undefined} />
+        <DetailRow
+          label="Priority"
+          value={priority ? (priorityLabel[priority] || priority) : undefined}
+          accent={priority ? priorityColor[priority] : undefined}
+        />
         <DetailRow
           label="Due date"
           value={dueDate ? new Date(dueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : undefined}

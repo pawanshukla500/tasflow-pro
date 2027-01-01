@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { uniqueRealtimeChannelName } from "@/lib/realtimeChannel";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 
@@ -58,7 +59,7 @@ const ChatNotifications = () => {
 
     // refresh when participants change (added to / removed from group)
     const partsCh = supabase
-      .channel(`chat-parts-${user.id}`)
+      .channel(uniqueRealtimeChannelName(`chat-parts-${user.id}`))
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "conversation_participants", filter: `user_id=eq.${user.id}` },
@@ -76,7 +77,7 @@ const ChatNotifications = () => {
   useEffect(() => {
     if (!user?.id) return;
     const ch = supabase
-      .channel(`chat-global-${user.id}`)
+      .channel(uniqueRealtimeChannelName(`chat-global-${user.id}`))
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "chat_messages" },

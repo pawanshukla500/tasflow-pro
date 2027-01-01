@@ -17,143 +17,128 @@ export const EMAIL_LOGO_URL =
   `${APP_URL}/youthnic-logo.png`
 
 /**
- * Soft-UI teal palette — hex values converted directly from `src/index.css`
- * HSL design tokens (light theme) so email always tracks the live app theme
- * instead of drifting to hand-picked "close enough" colors. Emails render
- * with a fixed light palette (email clients don't reliably support
- * `prefers-color-scheme` custom-property overrides), so this mirrors the
- * app's `:root` tokens rather than `.dark`.
- *
- *   token              index.css HSL        hex
- *   primary            174 84% 32%          #0D9688
- *   background         166 35% 97%          #F5FAF9
- *   secondary/track     166 25% 93%          #E9F2F0
- *   border             168 20% 88%          #DAE7E4
- *   foreground (text)  175 45% 14%          #143431
- *   muted-foreground   175 12% 40%          #5A7270
- *   destructive        0 72% 51%            #DC2828
- *   success             152 60% 36%          #25935F
- *   warning            32 95% 44%           #DB7706
- *
- * Regenerate with `python3 -c "import colorsys; ..."` (see PR history) if
- * src/index.css tokens change — don't hand-pick a "nice" replacement color.
+ * Huly Obsidian + Cobalt email palette — derived directly from `src/index.css`
+ * Huly Studio (light canvas) + Huly Obsidian (`#0F1117`) header & Cobalt (`#3364E2`) accent.
+ * Uses pure table-safe inline styles so every report renders identically across
+ * Gmail, Outlook Desktop/Web, Apple Mail, and mobile clients.
  */
 export const colors = {
-  primary: '#0D9688',
-  primaryMid: '#0B7A6F',
-  primaryDark: '#085E55',
-  gradientStart: '#0D9688',
-  gradientMid: '#0B7A6F',
-  gradientEnd: '#143431',
-  text: '#143431',
-  muted: '#5A7270',
-  border: '#DAE7E4',
-  track: '#E9F2F0',
-  bg: '#F5FAF9',
-  cardBg: '#ffffff',
-  danger: '#DC2828',
-  warning: '#DB7706',
-  success: '#25935F',
-  chipBg: '#ffffff',
-  /** `primary` as "r,g,b" for rgba() glows/tints — keep in sync with `primary` above. */
-  primaryRgb: '13,150,136',
+  primary: '#3364E2',
+  primaryMid: '#2855C7',
+  primaryDark: '#1E3F9E',
+  gradientStart: '#0F1117',
+  gradientMid: '#151924',
+  gradientEnd: '#1E2742',
+  obsidian: '#0F1117',
+  obsidianSubtle: '#191D29',
+  text: '#0F121A',
+  muted: '#5A667E',
+  border: '#E2E6EE',
+  track: '#ECEFF5',
+  bg: '#F4F5F8',
+  cardBg: '#FFFFFF',
+  danger: '#D93829',
+  warning: '#D97706',
+  success: '#059669',
+  info: '#3364E2',
+  neutral: '#68738A',
+  chipBg: '#191D29',
+  primaryRgb: '51,100,226',
 }
 
 export const main = {
   backgroundColor: colors.bg,
-  fontFamily: '"Plus Jakarta Sans", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+  fontFamily: '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
   margin: 0,
   padding: '28px 0',
 }
 
-/** Landscape email canvas — wider than the old narrow card. */
+/** Landscape email canvas — crisp 640px Huly card. */
 export const container = { maxWidth: '640px', margin: '0 auto', padding: '0 12px' }
 
 export const outerCard = {
   background: colors.cardBg,
-  borderRadius: '16px',
+  borderRadius: '14px',
   overflow: 'hidden' as const,
   border: `1px solid ${colors.border}`,
-  boxShadow: `0 18px 40px rgba(${colors.primaryRgb},0.12)`,
 }
 
 export const landscapeHero = {
-  background: `linear-gradient(90deg, ${colors.gradientStart} 0%, ${colors.gradientMid} 55%, ${colors.gradientEnd} 100%)`,
+  background: `linear-gradient(125deg, ${colors.gradientStart} 0%, ${colors.gradientMid} 58%, ${colors.gradientEnd} 100%)`,
+  borderTop: `3px solid ${colors.primary}`,
   padding: '22px 28px 20px',
 }
 
 export const logoChip = {
   backgroundColor: colors.chipBg,
-  borderRadius: '12px',
-  padding: '8px',
+  borderRadius: '10px',
+  padding: '6px',
   display: 'inline-block' as const,
   lineHeight: 0,
-  border: '1px solid rgba(255,255,255,0.35)',
+  border: '1px solid rgba(255,255,255,0.14)',
 }
 
 export const logoImg = {
   display: 'block' as const,
-  width: '40px',
-  height: '40px',
+  width: '36px',
+  height: '36px',
   objectFit: 'contain' as const,
 }
 
 export const brandTitle = {
-  fontSize: '20px',
-  fontWeight: 800,
-  color: '#ffffff',
+  fontSize: '18px',
+  fontWeight: 700,
+  color: '#F5F7FA',
   margin: '0 0 2px',
-  letterSpacing: '-0.4px',
+  letterSpacing: '-0.3px',
   lineHeight: '1.2',
 }
 
 export const brandSub = {
   fontSize: '11px',
-  color: 'rgba(255,255,255,0.88)',
+  color: '#9AA6BE',
   margin: 0,
-  letterSpacing: '0.06em',
-  textTransform: 'uppercase' as const,
+  letterSpacing: '0.02em',
   lineHeight: '1.3',
 }
 
 export const heroTitle = {
-  fontSize: '18px',
-  fontWeight: 700,
-  color: '#ffffff',
-  margin: '14px 0 2px',
-  letterSpacing: '-0.2px',
+  fontSize: '19px',
+  fontWeight: 600,
+  color: '#FFFFFF',
+  margin: '14px 0 3px',
+  letterSpacing: '-0.25px',
 }
 
 export const heroSub = {
   fontSize: '13px',
-  color: 'rgba(255,255,255,0.92)',
+  color: '#C1C9D6',
   margin: 0,
   lineHeight: '1.5',
 }
 
-export const bodySection = { padding: '28px 28px 24px' }
+export const bodySection = { padding: '26px 28px 22px' }
 
-export const h1 = { fontSize: '20px', fontWeight: 700, color: colors.text, margin: '0 0 12px' }
-export const text = { fontSize: '14px', color: colors.text, lineHeight: '1.65', margin: '0 0 12px' }
+export const h1 = { fontSize: '19px', fontWeight: 600, color: colors.text, margin: '0 0 12px', letterSpacing: '-0.2px' }
+export const text = { fontSize: '14px', color: colors.text, lineHeight: '1.6', margin: '0 0 12px' }
 export const mutedText = { fontSize: '13px', color: colors.muted, lineHeight: '1.55', margin: '0 0 8px' }
 
 export const button = {
-  background: `linear-gradient(135deg, ${colors.gradientStart}, ${colors.gradientMid})`,
+  background: colors.primary,
   color: '#ffffff',
-  borderRadius: '10px',
-  padding: '14px 28px',
-  fontSize: '14px',
-  fontWeight: 700,
+  borderRadius: '999px',
+  padding: '12px 26px',
+  fontSize: '13px',
+  fontWeight: 600,
   textDecoration: 'none',
   display: 'inline-block',
-  boxShadow: `0 8px 20px rgba(${colors.primaryRgb},0.35)`,
 }
 
 export const infoCard = {
   background: colors.bg,
   border: `1px solid ${colors.border}`,
-  borderRadius: '12px',
-  padding: '16px 18px',
+  borderRadius: '10px',
+  padding: '15px 18px',
   margin: '16px 0',
 }
 
@@ -229,16 +214,29 @@ export const EmailShell = ({ preview, heroTitle: hero, heroSubtitle, children }:
           <Hr style={{ borderColor: colors.border, margin: 0 }} />
           <Text style={footer}>
             © {year} {SITE_NAME} · {COMPANY_NAME} ({COMPANY_LEGAL})<br />
-            Team task &amp; workflow management<br />
             <Link href={APP_URL} style={{ color: colors.primary, textDecoration: 'none', fontWeight: 600 }}>
-              Open TaskFlow Pro →
+              Open TaskFlow Pro
             </Link>
             {' · '}
             <Link
               href={`${APP_URL}/settings?tab=notifications`}
               style={{ color: colors.primary, textDecoration: 'none', fontWeight: 600 }}
             >
-              Manage email preferences
+              Email preferences
+            </Link>
+            {' · '}
+            <Link
+              href={`${APP_URL}/privacy`}
+              style={{ color: colors.muted, textDecoration: 'none' }}
+            >
+              Privacy Policy
+            </Link>
+            {' · '}
+            <Link
+              href={`${APP_URL}/terms`}
+              style={{ color: colors.muted, textDecoration: 'none' }}
+            >
+              Terms of Use
             </Link>
           </Text>
           <Text style={footerWarning}>
@@ -433,5 +431,233 @@ export function ProgressBar({
         </tr>
       </tbody>
     </table>
+  )
+}
+
+export interface DateWiseBarPoint {
+  dateLabel: string
+  primary: number
+  secondary?: number
+  overdue?: number
+}
+
+/**
+ * Email-client-safe date-wise grouped vertical bar chart (pure HTML tables —
+ * works across Gmail, Outlook Desktop/Web, Apple Mail, and mobile clients
+ * without SVG/Canvas/external image blocking).
+ */
+export function DateWiseBarChart({
+  title,
+  subtitle,
+  days = [],
+  primaryLabel = 'Created',
+  secondaryLabel = 'Completed',
+  primaryColor = colors.info,
+  secondaryColor = colors.success,
+  maxBarHeight = 84,
+}: {
+  title: string
+  subtitle?: string
+  days?: DateWiseBarPoint[]
+  primaryLabel?: string
+  secondaryLabel?: string
+  primaryColor?: string
+  secondaryColor?: string
+  maxBarHeight?: number
+}) {
+  if (!days || days.length === 0) return null
+  const hasSecondary = days.some((d) => typeof d.secondary === 'number')
+  const maxVal = Math.max(
+    1,
+    ...days.flatMap((d) => [d.primary || 0, d.secondary || 0]),
+  )
+  const totalPrimary = days.reduce((sum, d) => sum + (d.primary || 0), 0)
+  const totalSecondary = days.reduce((sum, d) => sum + (d.secondary || 0), 0)
+  const colWidth = `${Math.floor(100 / days.length)}%`
+
+  return (
+    <Section
+      style={{
+        background: '#ffffff',
+        border: `1px solid ${colors.border}`,
+        borderRadius: '12px',
+        padding: '14px 16px',
+        margin: '16px 0',
+      }}
+    >
+      <Text style={{ ...text, fontWeight: 700, margin: '0 0 2px', fontSize: '14px' }}>{title}</Text>
+      {subtitle && <Text style={{ ...mutedText, margin: '0 0 10px', fontSize: '12px' }}>{subtitle}</Text>}
+
+      {/* Legend */}
+      <table role="presentation" width="100%" cellPadding={0} cellSpacing={0} style={{ marginBottom: '10px' }}>
+        <tbody>
+          <tr>
+            <td style={{ fontSize: '11px', color: colors.muted }}>
+              <span style={{ display: 'inline-block', width: '9px', height: '9px', backgroundColor: primaryColor, borderRadius: '2px', marginRight: '5px', verticalAlign: 'middle' }} />
+              {primaryLabel} ({totalPrimary})
+              {hasSecondary && (
+                <>
+                  <span style={{ display: 'inline-block', width: '12px' }} />
+                  <span style={{ display: 'inline-block', width: '9px', height: '9px', backgroundColor: secondaryColor, borderRadius: '2px', marginRight: '5px', verticalAlign: 'middle' }} />
+                  {secondaryLabel} ({totalSecondary})
+                </>
+              )}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      {/* Bars table */}
+      <table role="presentation" width="100%" cellPadding={0} cellSpacing={0} style={{ borderCollapse: 'collapse' as const }}>
+        <tbody>
+          <tr>
+            {days.map((d, i) => {
+              const pH = d.primary > 0 ? Math.max(6, Math.round((d.primary / maxVal) * maxBarHeight)) : 2
+              const sVal = d.secondary ?? 0
+              const sH = sVal > 0 ? Math.max(6, Math.round((sVal / maxVal) * maxBarHeight)) : 2
+              return (
+                <td
+                  key={i}
+                  width={colWidth}
+                  valign="bottom"
+                  align="center"
+                  style={{
+                    verticalAlign: 'bottom',
+                    textAlign: 'center' as const,
+                    padding: '0 3px',
+                    borderBottom: `1px solid ${colors.border}`,
+                  }}
+                >
+                  <table role="presentation" cellPadding={0} cellSpacing={0} align="center" style={{ margin: '0 auto', borderCollapse: 'collapse' as const }}>
+                    <tbody>
+                      <tr>
+                        <td valign="bottom" align="center" style={{ verticalAlign: 'bottom', padding: '0 2px' }}>
+                          <div style={{ fontSize: '10px', color: colors.muted, lineHeight: '12px', marginBottom: '3px', fontWeight: 600 }}>
+                            {d.primary}
+                          </div>
+                          <div
+                            style={{
+                              width: hasSecondary ? '14px' : '22px',
+                              height: `${pH}px`,
+                              backgroundColor: d.primary > 0 ? primaryColor : colors.track,
+                              borderRadius: '3px 3px 0 0',
+                              margin: '0 auto',
+                              fontSize: '1px',
+                              lineHeight: '1px',
+                            }}
+                          >
+                            &nbsp;
+                          </div>
+                        </td>
+                        {hasSecondary && (
+                          <td valign="bottom" align="center" style={{ verticalAlign: 'bottom', padding: '0 2px' }}>
+                            <div style={{ fontSize: '10px', color: colors.success, lineHeight: '12px', marginBottom: '3px', fontWeight: 600 }}>
+                              {sVal}
+                            </div>
+                            <div
+                              style={{
+                                width: '14px',
+                                height: `${sH}px`,
+                                backgroundColor: sVal > 0 ? secondaryColor : colors.track,
+                                borderRadius: '3px 3px 0 0',
+                                margin: '0 auto',
+                                fontSize: '1px',
+                                lineHeight: '1px',
+                              }}
+                            >
+                              &nbsp;
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    </tbody>
+                  </table>
+                </td>
+              )
+            })}
+          </tr>
+          <tr>
+            {days.map((d, i) => (
+              <td
+                key={i}
+                width={colWidth}
+                align="center"
+                style={{
+                  paddingTop: '6px',
+                  fontSize: '10px',
+                  color: colors.muted,
+                  textAlign: 'center' as const,
+                  lineHeight: '13px',
+                }}
+              >
+                {d.dateLabel}
+                {d.overdue && d.overdue > 0 ? (
+                  <div style={{ color: colors.danger, fontSize: '9px', fontWeight: 700, marginTop: '2px' }}>
+                    {d.overdue} late
+                  </div>
+                ) : null}
+              </td>
+            ))}
+          </tr>
+        </tbody>
+      </table>
+    </Section>
+  )
+}
+
+/**
+ * Email-client-safe P0 to P3 priority distribution bar chart.
+ */
+export function PriorityDistributionChart({
+  title = 'Priority distribution (P0 to P3)',
+  p0 = 0,
+  p1 = 0,
+  p2 = 0,
+  p3 = 0,
+}: {
+  title?: string
+  p0?: number
+  p1?: number
+  p2?: number
+  p3?: number
+}) {
+  const total = p0 + p1 + p2 + p3
+  if (total === 0) return null
+  const tiers = [
+    { label: 'P0 Critical', count: p0, color: colors.danger },
+    { label: 'P1 High', count: p1, color: colors.warning },
+    { label: 'P2 Standard', count: p2, color: colors.info },
+    { label: 'P3 Low', count: p3, color: colors.neutral },
+  ]
+  return (
+    <Section
+      style={{
+        background: '#ffffff',
+        border: `1px solid ${colors.border}`,
+        borderRadius: '12px',
+        padding: '14px 16px',
+        margin: '14px 0',
+      }}
+    >
+      <Text style={{ ...text, fontWeight: 700, margin: '0 0 10px', fontSize: '14px' }}>{title}</Text>
+      {tiers.map((tier) => {
+        const pct = Math.round((tier.count / total) * 100)
+        return (
+          <Section key={tier.label} style={{ marginBottom: '8px' }}>
+            <table role="presentation" width="100%" cellPadding={0} cellSpacing={0} style={{ marginBottom: '3px' }}>
+              <tbody>
+                <tr>
+                  <td style={{ fontSize: '12px', fontWeight: 600, color: colors.text }}>{tier.label}</td>
+                  <td align="right" style={{ fontSize: '11px', color: colors.muted, fontFamily: 'Consolas, Monaco, monospace' }}>
+                    {tier.count} ({pct}%)
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <ProgressBar percent={pct} height={6} fillColor={tier.color} />
+          </Section>
+        )
+      })}
+    </Section>
   )
 }

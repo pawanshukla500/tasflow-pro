@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import ProjectDetailPage from "@/pages/ProjectDetailPage";
 import type { ProjectRow } from "@/lib/projects";
 import type { TaskRow } from "@/lib/tasksApi";
+import { todayIST } from "@/lib/time";
 
 const project: ProjectRow = {
   id: "7ec222a8-99b2-4e62-b428-b6d585c8a7ef",
@@ -40,7 +41,12 @@ vi.mock("@/hooks/useProjects", () => ({
     project: currentProject,
     loading: false,
   }),
-  useProjectMutations: () => ({ update: updateProject, archive: vi.fn() }),
+  useProjectMutations: () => ({
+    update: updateProject,
+    archive: vi.fn(),
+    restore: vi.fn(),
+    remove: vi.fn(),
+  }),
 }));
 
 vi.mock("@/hooks/useTasks", () => ({
@@ -233,13 +239,14 @@ describe("ProjectDetailPage", () => {
   it("opens a calendar day with the same assignee details as the task list", () => {
     currentProject = { ...project };
     currentHasMore = false;
+    const currentMonthDay14 = `${todayIST().slice(0, 7)}-14`;
     currentTasks = [
       task({
         id: "mine",
         title: "Consignments invoice",
         status: "todo",
         project_id: project.id,
-        due_date: "2026-12-14",
+        due_date: currentMonthDay14,
         creator_name: "Meera Iyer",
         assignees: [{ user_id: "u2", name: "Asha Rao" }],
       }),

@@ -47,8 +47,8 @@ const DepartmentDailySummaryEmail = ({
 }: Props) => {
   const total = delayed.length + dueSoon.length + pending.length
   return (
-    <EmailShell preview={`Department summary — ${total} open tasks`}>
-      <Heading style={h1}>Department Daily Summary 📋</Heading>
+    <EmailShell preview={`Department summary: ${total} open tasks`}>
+      <Heading style={h1}>Department Daily Summary</Heading>
       <Text style={text}>Hi{recipientName ? ` ${recipientName}` : ''},</Text>
       <Text style={text}>Team workload overview for {dateLabel || 'today'}.</Text>
       <Section style={{

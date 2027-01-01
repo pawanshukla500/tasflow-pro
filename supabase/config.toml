@@ -58,10 +58,26 @@ project_id = "nekdjoquirhecmejuoba"
     verify_jwt = true
   [functions.issue-mcp-token]
     verify_jwt = true
-  # MCP server authenticates its own Personal Access Token (not a Supabase JWT),
+  # MCP server authenticates its own Personal Access Token or OAuth 2.1 token,
   # so the gateway JWT check must be off.
   [functions.mcp-server]
+    verify_jwt = false
+  [functions.mcp-oauth]
     verify_jwt = false
   # KwikEngage inbound WhatsApp. Auth is the Vault webhook secret or API key.
   [functions.kwikengage-webhook]
     verify_jwt = false
+  [functions.google-oauth-start]
+    verify_jwt = true
+  [functions.google-oauth-callback]
+    verify_jwt = false
+  [functions.google-calendar-sync]
+    verify_jwt = true
+  [functions.google-disconnect]
+    verify_jwt = true
+  [functions.email-account-connect]
+    verify_jwt = true
+  [functions.email-sync]
+    verify_jwt = true
+  [functions.email-send-reply]
+    verify_jwt = true

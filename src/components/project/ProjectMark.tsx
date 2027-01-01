@@ -1,10 +1,16 @@
 import {
+  BarChart3,
   Box,
   Briefcase,
   Compass,
   Folder,
+  Globe,
+  Layers,
+  Package,
   Rocket,
   Target,
+  Wrench,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import { PROJECT_ICON_PRESETS, type ProjectIconKey } from "@/lib/projects";
@@ -19,6 +25,12 @@ const ICONS: Record<ProjectIconKey, LucideIcon> = {
   briefcase: Briefcase,
   box: Box,
   compass: Compass,
+  layers: Layers,
+  zap: Zap,
+  chart: BarChart3,
+  wrench: Wrench,
+  globe: Globe,
+  package: Package,
 };
 
 export function isProjectIcon(value: string | null | undefined): value is ProjectIconKey {

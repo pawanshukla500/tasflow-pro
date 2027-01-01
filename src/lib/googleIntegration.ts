@@ -2,6 +2,8 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { invokeEdgeFunction } from "@/lib/edgeFunctions";
 
+export type GoogleScopeMode = "calendar" | "gmail" | "workspace";
+
 export type GoogleConnection = Pick<
   Tables<"user_google_connections">,
   | "user_id"
@@ -27,9 +29,50 @@ export async function getGoogleConnection(): Promise<GoogleConnection | null> {
   return data;
 }
 
-export async function connectGoogle(redirectTo = `${window.location.origin}/settings?tab=integrations`) {
+export interface GoogleOAuthStatus {
+  configured: boolean;
+  missingSecrets: string[];
+  redirectUri: string;
+  scopes: string[];
+  reachable: boolean;
+}
+
+export async function getGoogleOAuthStatus(): Promise<GoogleOAuthStatus> {
+  const defaultRedirect = `${(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "")}/functions/v1/google-oauth-callback`;
+  try {
+    const data = await invokeEdgeFunction<Omit<GoogleOAuthStatus, "reachable">>("google-oauth-start", {
+      body: { action: "status", mode: "workspace" },
+    });
+    return {
+      configured: Boolean(data?.configured),
+      missingSecrets: Array.isArray(data?.missingSecrets) ? data.missingSecrets : [],
+      redirectUri: data?.redirectUri || defaultRedirect,
+      scopes: Array.isArray(data?.scopes) ? data.scopes : [],
+      reachable: true,
+    };
+  } catch {
+    return {
+      configured: false,
+      missingSecrets: [
+        "GOOGLE_OAUTH_CLIENT_ID",
+        "GOOGLE_OAUTH_CLIENT_SECRET",
+        "GOOGLE_OAUTH_REDIRECT_URI",
+        "GOOGLE_TOKEN_ENCRYPTION_KEY",
+      ],
+      redirectUri: defaultRedirect,
+      scopes: [],
+      reachable: false,
+    };
+  }
+}
+
+export async function connectGoogle(
+  redirectTo = `${window.location.origin}/integrations?section=email`,
+  mode: GoogleScopeMode = "workspace",
+  loginHint?: string,
+) {
   const data = await invokeEdgeFunction<{ authUrl: string }>("google-oauth-start", {
-    body: { redirectTo },
+    body: { redirectTo, mode, ...(loginHint ? { loginHint } : {}) },
   });
   if (!data.authUrl) throw new Error("Google did not return a connection URL");
   window.location.href = data.authUrl;
@@ -68,4 +111,3 @@ export function calendarRangeForMonth(date: Date) {
 
   return { timeMin: start.toISOString(), timeMax: end.toISOString() };
 }
-

@@ -3,6 +3,7 @@ import {
   encryptToken,
   exchangeCodeForTokens,
   fetchGoogleUserInfo,
+  hasGmailScope,
   adminClient,
 } from "../_shared/google-oauth.ts";
 import { normalizeAppRedirect } from "../_shared/safe-redirect.ts";
@@ -15,7 +16,8 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   const appUrl = Deno.env.get("APP_URL") || Deno.env.get("VITE_APP_URL") || "";
-  const fallback = `${appUrl.replace(/\/$/, "")}/settings?tab=integrations`;
+  const extraOrigins = (Deno.env.get("ALLOWED_REDIRECT_ORIGINS") || "").split(",");
+  const fallback = `${appUrl.replace(/\/$/, "")}/integrations?section=email`;
 
   try {
     const url = new URL(req.url);
@@ -42,6 +44,11 @@ Deno.serve(async (req) => {
     const googleUser = await fetchGoogleUserInfo(tokens.access_token);
     if (!googleUser.email) throw new Error("Google account did not return an email address");
 
+    const normalizedEmail = googleUser.email.toLowerCase();
+    const grantedScope = tokens.scope ?? "";
+    const gmailGranted = hasGmailScope(grantedScope);
+    const accessCiphertext = await encryptToken(tokens.access_token);
+
     const { data: existing } = await admin
       .from("user_google_connections")
       .select("refresh_token_ciphertext")
@@ -56,22 +63,101 @@ Deno.serve(async (req) => {
       ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
       : null;
 
+    // Synchronize the user_email_accounts state FIRST so user_google_connections.gmail_tasks_enabled
+    // is never persisted as true if inbox account registration fails.
+    let gmailAccountConnected = false;
+    if (gmailGranted) {
+      const { error: emailAccountErr } = await admin.from("user_email_accounts").upsert({
+        user_id: stateRow.user_id,
+        organization_id: stateRow.organization_id,
+        provider: "gmail_oauth",
+        email_address: normalizedEmail,
+        display_name: googleUser.name ?? normalizedEmail,
+        status: "connected",
+        scope: grantedScope,
+        access_token_ciphertext: accessCiphertext,
+        refresh_token_ciphertext: refreshCiphertext,
+        expires_at: expiresAt,
+        sync_enabled: true,
+        last_error: null,
+      }, { onConflict: "user_id,provider,email_address" });
+      if (emailAccountErr) {
+        console.error("Failed to upsert Gmail inbox account:", emailAccountErr);
+        throw new Error(`Gmail inbox account setup failed: ${emailAccountErr.message}`);
+      }
+      // Disable any previous Gmail OAuth row for a different Google email so stale inbox sync stops.
+      const { error: staleErr } = await admin
+        .from("user_email_accounts")
+        .update({
+          status: "disconnected",
+          sync_enabled: false,
+          last_error: "Replaced by a newer connected Google account",
+        })
+        .eq("user_id", stateRow.user_id)
+        .eq("provider", "gmail_oauth")
+        .neq("email_address", normalizedEmail);
+      if (staleErr) {
+        console.error("Failed to disable superseded Gmail inbox account:", staleErr);
+        throw new Error(`Failed to retire previous Gmail inbox account: ${staleErr.message}`);
+      }
+      gmailAccountConnected = true;
+    } else {
+      // Calendar-only reconnect: disable any previously connected Gmail OAuth inbox account so email-sync stops.
+      const { error: disableErr } = await admin
+        .from("user_email_accounts")
+        .update({
+          status: "disconnected",
+          sync_enabled: false,
+          scope: grantedScope,
+          last_error: "Gmail scope not granted on latest Google reconnect",
+        })
+        .eq("user_id", stateRow.user_id)
+        .eq("provider", "gmail_oauth");
+      if (disableErr) {
+        console.error("Failed to disable stale Gmail inbox account:", disableErr);
+        throw new Error(`Failed to clear stale Gmail inbox account: ${disableErr.message}`);
+      }
+    }
+
     const { error: upsertErr } = await admin.from("user_google_connections").upsert({
       user_id: stateRow.user_id,
       organization_id: stateRow.organization_id,
-      google_email: googleUser.email.toLowerCase(),
+      google_email: normalizedEmail,
       google_sub: googleUser.sub ?? null,
-      scope: tokens.scope ?? "",
-      access_token_ciphertext: await encryptToken(tokens.access_token),
+      scope: grantedScope,
+      access_token_ciphertext: accessCiphertext,
       refresh_token_ciphertext: refreshCiphertext,
       expires_at: expiresAt,
       calendar_sync_enabled: true,
+      // Reflects freshly verified Gmail inbox setup so connection & inbox state stay consistent.
+      gmail_tasks_enabled: gmailAccountConnected,
     }, { onConflict: "user_id" });
-    if (upsertErr) throw upsertErr;
+    if (upsertErr) {
+      if (gmailAccountConnected) {
+        // Compensating rollback so a failed user_google_connections write never leaves an active inbox sync row.
+        await admin
+          .from("user_email_accounts")
+          .update({
+            status: "disconnected",
+            sync_enabled: false,
+            last_error: "Google connection save failed; please reconnect",
+          })
+          .eq("user_id", stateRow.user_id)
+          .eq("provider", "gmail_oauth")
+          .eq("email_address", normalizedEmail);
+      }
+      throw upsertErr;
+    }
 
-    const target = normalizeAppRedirect(stateRow.redirect_to, appUrl);
+    const target = normalizeAppRedirect(
+      stateRow.redirect_to,
+      appUrl,
+      "/integrations?section=email",
+      extraOrigins,
+    );
     const separator = target.includes("?") ? "&" : "?";
-    return redirect(`${target}${separator}google=connected`);
+    const statusParam = gmailAccountConnected ? "gmail=connected&google=connected" : "google=connected";
+    return redirect(`${target}${separator}${statusParam}`);
   } catch (err) {
     const reason = encodeURIComponent(err instanceof Error ? err.message : "google_connection_failed");
     return redirect(`${fallback}&google=error&reason=${reason}`);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mcpClientSnippets } from "@/lib/mcpTokens";
+import { mcpClientSnippets, mcpOAuthEndpoints, MCP_OAUTH_PROVIDERS } from "@/lib/mcpTokens";
 import {
   applyTaskWriteup,
   assigneeIdsForCaller,
@@ -75,5 +75,18 @@ describe("MCP client snippets", () => {
     const live = mcpClientSnippets(URL, "tf_live_token");
     expect(live.cursor).toContain("Bearer tf_live_token");
     expect(live.cursor).not.toContain("YOUR_TOKEN");
+    expect(live.codexCli).toContain("codex mcp add taskflow-pro");
+    expect(live.vscode).toContain('"servers"');
+  });
+
+  it("exposes OAuth 2.1 + PKCE metadata for ChatGPT, Claude, and Grok", () => {
+    const oauth = mcpOAuthEndpoints();
+    expect(oauth.protectedResourceMetadata).toContain("/functions/v1/mcp-oauth/.well-known/oauth-protected-resource");
+    expect(oauth.authServerMetadata).toBe(`${oauth.issuer}/.well-known/oauth-authorization-server`);
+    expect(oauth.approveUrl).toContain("/functions/v1/mcp-oauth/approve");
+    expect(oauth.tokenUrl).toContain("/functions/v1/mcp-oauth/token");
+    expect(oauth.registrationUrl).toContain("/functions/v1/mcp-oauth/register");
+    expect(oauth.authorizeUrl).toContain("/oauth/authorize");
+    expect(MCP_OAUTH_PROVIDERS.map((p) => p.id)).toEqual(["chatgpt", "claude", "grok"]);
   });
 });

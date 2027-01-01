@@ -69,7 +69,7 @@ export function ExecutiveDashboard({
     return (
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <SummaryCard label="Org avg score" value={String(orgAvg)} icon={<BarChart3 className="h-4 w-4" />} />
-        <SummaryCard label="Top dept" value={topDepts[0]?.department_name || "—"} icon={<Building2 className="h-4 w-4" />} />
+        <SummaryCard label="Top dept" value={topDepts[0]?.department_name || "None"} icon={<Building2 className="h-4 w-4" />} />
         <SummaryCard label="Overdue tasks" value={String(totalOverdue)} icon={<TrendingDown className="h-4 w-4" />} />
         <SummaryCard label="Pending workflows" value={String(totalPendingWf)} icon={<Users className="h-4 w-4" />} />
       </div>
@@ -109,7 +109,7 @@ export function ExecutiveDashboard({
                   ]}
                 />
                 <Area type="monotone" dataKey="tasks_completed" stackId="1" stroke="hsl(var(--primary))" fill="hsl(var(--primary)/0.3)" />
-                <Area type="monotone" dataKey="workflows_completed" stackId="1" stroke="hsl(142,71%,45%)" fill="hsl(142,71%,45%,0.25)" />
+                <Area type="monotone" dataKey="workflows_completed" stackId="1" stroke="hsl(var(--success))" fill="hsl(var(--success)/0.25)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -166,7 +166,7 @@ function SummaryCard({ label, value, icon }: { label: string; value: string; ico
   return (
     <Card>
       <CardContent className="pt-4 pb-3">
-        <div className="flex items-center gap-2 text-muted-foreground mb-1">{icon}<span className="text-[10px] uppercase tracking-wide">{label}</span></div>
+        <div className="flex items-center gap-2 text-muted-foreground mb-1">{icon}<span className="text-[11px] font-medium">{label}</span></div>
         <p className="text-lg font-bold truncate">{value}</p>
       </CardContent>
     </Card>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { uniqueRealtimeChannelName } from "@/lib/realtimeChannel";
 import { useAuth } from "@/contexts/AuthContext";
 
 export interface InAppNotification {
@@ -43,7 +44,7 @@ export function useInAppNotifications() {
   useEffect(() => {
     if (!user?.id) return;
     const ch = supabase
-      .channel(`in-app-notifications-${user.id}`)
+      .channel(uniqueRealtimeChannelName(`in-app-notifications-${user.id}`))
       .on(
         "postgres_changes",
         {

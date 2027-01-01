@@ -10,14 +10,16 @@ import { adminClient, getUserScopedClient, validatePat } from "../_shared/mcp-au
 import { allTools, toolsByName, type ToolContext } from "./tools/index.ts";
 
 const PROTOCOL_VERSION = "2025-06-18";
-const SERVER_INFO = { name: "taskflow-pro", version: "1.0.0", title: "TaskFlow Pro" };
+const SERVER_INFO = { name: "taskflow-pro", version: "2.0.0", title: "TaskFlow Pro" };
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
+const RESOURCE_METADATA_URL = `${SUPABASE_URL}/functions/v1/mcp-oauth/.well-known/oauth-protected-resource`;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, mcp-session-id, mcp-protocol-version",
-  "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version",
+  "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version, www-authenticate",
 };
 
 interface JsonRpcMessage {
@@ -34,6 +36,87 @@ function rpcError(id: unknown, code: number, message: string) {
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
+const TOOL_REQUIRED_SCOPE: Record<string, string> = {
+  // Projects
+  list_projects: "projects:read",
+  get_project: "projects:read",
+  get_project_overview: "projects:read",
+  get_project_document: "projects:read",
+  list_project_sections: "projects:read",
+  lookup_entities: "projects:read",
+  create_project: "projects:write",
+  update_project: "projects:write",
+  update_project_document: "projects:write",
+  delete_project: "projects:write",
+  create_project_section: "projects:write",
+  // Inbox & Chat
+  list_notifications: "inbox:read",
+  list_conversations: "inbox:read",
+  list_messages: "inbox:read",
+  mark_notification_read: "inbox:write",
+  mark_all_notifications_read: "inbox:write",
+  send_message: "inbox:write",
+  start_conversation: "inbox:write",
+  mark_conversation_read: "inbox:write",
+  delete_conversation: "inbox:write",
+  delete_message: "inbox:write",
+  // Workflows
+  list_workflows: "workflows:read",
+  get_workflow: "workflows:read",
+  advance_workflow_stage: "workflows:write",
+  // Tasks, Org, Notes, Goals, Reports, Coding Sync
+  whoami: "tasks:read",
+  list_departments: "tasks:read",
+  list_team_members: "tasks:read",
+  list_tasks: "tasks:read",
+  list_project_tasks: "tasks:read",
+  list_my_tasks: "tasks:read",
+  get_task: "tasks:read",
+  list_task_attachments: "tasks:read",
+  get_dashboard: "tasks:read",
+  get_board: "tasks:read",
+  list_calendar: "tasks:read",
+  get_report: "tasks:read",
+  export_tasks_csv: "tasks:read",
+  list_notes: "tasks:read",
+  list_goals: "tasks:read",
+  get_goal: "tasks:read",
+  list_kras: "tasks:read",
+  list_kpis: "tasks:read",
+  create_task: "tasks:write",
+  create_project_task: "tasks:write",
+  update_task: "tasks:write",
+  complete_task: "tasks:write",
+  delete_task: "tasks:write",
+  add_subtask: "tasks:write",
+  toggle_subtask: "tasks:write",
+  sync_coding_work: "tasks:write",
+  add_task_attachment: "tasks:write",
+  delete_task_attachment: "tasks:write",
+  create_note: "tasks:write",
+  update_note: "tasks:write",
+  delete_note: "tasks:write",
+  create_goal: "tasks:write",
+  update_goal: "tasks:write",
+  update_goal_progress: "tasks:write",
+  delete_goal: "tasks:write",
+  create_kra: "tasks:write",
+  update_kra: "tasks:write",
+  delete_kra: "tasks:write",
+  create_kpi: "tasks:write",
+  update_kpi: "tasks:write",
+  delete_kpi: "tasks:write",
+};
+
+function hasScopeForTool(ctx: ToolContext, toolName: string): { ok: true } | { ok: false; required: string } {
+  // PATs grant full user-scoped RLS permissions unless an explicit scope string is attached.
+  if (ctx.authMethod !== "oauth" && !ctx.scope) return { ok: true };
+  const required = TOOL_REQUIRED_SCOPE[toolName] ?? "tasks:write";
+  const granted = new Set((ctx.scope || "").split(/[\s,]+/).filter(Boolean));
+  if (granted.has(required)) return { ok: true };
+  return { ok: false, required };
+}
+
 async function dispatch(msg: JsonRpcMessage, ctx: ToolContext): Promise<object | null> {
   const { id, method, params } = msg;
   const isNotification = id === undefined || id === null;
@@ -45,7 +128,7 @@ async function dispatch(msg: JsonRpcMessage, ctx: ToolContext): Promise<object |
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
         instructions:
-          "You are the connected TaskFlow user. At the start of coding work call sync_coding_work with the project name and a clear task title so a project exists and a task is assigned to you. Keep calling it with task_id and progress_note as you go (in_progress → in_review → done). Git commits, PRs, and CI stay in git/gh.",
+          "You are the connected TaskFlow user. Each project has a unique project_id (UUID) and key (e.g. OPS). Use get_project_document to pull the full project brief/DOCX context, list_project_tasks to inspect all tasks inside a project, and create_project_task or create_task with project_id to add tasks. For coding sessions call sync_coding_work with project_name and task_title, then pass task_id and progress_note as work moves in_progress -> in_review -> done.",
       });
 
     case "notifications/initialized":
@@ -68,6 +151,18 @@ async function dispatch(msg: JsonRpcMessage, ctx: ToolContext): Promise<object |
       const name = String(params?.name || "");
       const tool = toolsByName[name];
       if (!tool) return rpcError(id, -32602, `Unknown tool: ${name}`);
+      const scopeCheck = hasScopeForTool(ctx, name);
+      if (!scopeCheck.ok) {
+        return rpcResult(id, {
+          content: [
+            {
+              type: "text",
+              text: `Error: Insufficient OAuth scope for ${name}. Required scope: "${scopeCheck.required}".`,
+            },
+          ],
+          isError: true,
+        });
+      }
       const args = (params?.arguments as Record<string, unknown>) || {};
       try {
         const output = await tool.handler(ctx, args);
@@ -100,12 +195,17 @@ Deno.serve(async (req) => {
     return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
   }
 
-  // Authenticate the PAT before any data access. Accept "Bearer <token>",
-  // "bearer <token>", or a bare token — some clients omit the prefix.
+  // Authenticate either an OAuth 2.1 token (ChatGPT / Claude / Grok) or a PAT
+  // (Cursor / Claude Code / Antigravity / Codex). On 401 return RFC 9728
+  // WWW-Authenticate resource_metadata so OAuth MCP clients auto-discover login.
   const authHeader = req.headers.get("Authorization") || "";
   const rawToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+  const oauthChallenge = `Bearer resource_metadata="${RESOURCE_METADATA_URL}", scope="tasks:read tasks:write projects:read projects:write inbox:read inbox:write workflows:read workflows:write"`;
+
   if (!rawToken) {
-    return jsonResponse(rpcError(null, -32001, "Missing access token"), 401);
+    return jsonResponse(rpcError(null, -32001, "Missing access token"), 401, {
+      "WWW-Authenticate": oauthChallenge,
+    });
   }
 
   let ctx: ToolContext;
@@ -113,9 +213,18 @@ Deno.serve(async (req) => {
     const admin = adminClient();
     const pat = await validatePat(admin, rawToken);
     const client = await getUserScopedClient(pat);
-    ctx = { client, userId: pat.userId, email: pat.email, organizationId: pat.organizationId };
+    ctx = {
+      client,
+      userId: pat.userId,
+      email: pat.email,
+      organizationId: pat.organizationId,
+      authMethod: pat.authMethod,
+      scope: pat.scope,
+    };
   } catch (err) {
-    return jsonResponse(rpcError(null, -32001, (err as Error).message), 401);
+    return jsonResponse(rpcError(null, -32001, (err as Error).message), 401, {
+      "WWW-Authenticate": oauthChallenge,
+    });
   }
 
   let body: unknown;
@@ -140,9 +249,9 @@ Deno.serve(async (req) => {
     : jsonResponse(response);
 });
 
-function jsonResponse(body: unknown, status = 200) {
+function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", ...extraHeaders },
   });
 }

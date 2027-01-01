@@ -1,9 +1,11 @@
-// Personal Access Token (PAT) auth for the MCP server.
+// Dual-mode Auth for the TaskFlow Pro MCP server:
+//  1. Personal Access Tokens (PAT, prefix `tfp_pat_`) — for coding agents
+//     (Cursor, Claude Code, Google Antigravity, Codex, Windsurf, VS Code).
+//  2. OAuth 2.1 Access Tokens (prefix `tfp_oauth_`) — for ChatGPT, Claude, and
+//     Grok Connectors authenticated via PKCE in `mcp-oauth`.
 //
-// A PAT maps to exactly one TaskFlow user. To enforce that user's role/RLS we do
-// NOT query with the service role for tool data — instead we mint a real,
-// user-scoped Supabase session (same magic-link technique as firebase-auth) and
-// run every tool query through it, so Postgres RLS does the enforcement.
+// Both resolve to exactly one TaskFlow user and mint a real user-scoped
+// Supabase session so every tool call runs under Postgres RLS.
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 
@@ -14,11 +16,16 @@ const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 /** Plaintext PATs start with this prefix so they are recognizable / greppable. */
 export const PAT_PREFIX = "tfp_pat_";
 
+/** Plaintext MCP OAuth 2.1 access tokens start with this prefix. */
+export const OAUTH_PREFIX = "tfp_oauth_";
+
 export interface ValidatedPat {
   userId: string;
   email: string;
   organizationId: string | null;
   tokenId: string;
+  authMethod?: "pat" | "oauth";
+  scope?: string;
 }
 
 /** SHA-256 hex of the raw token (we only ever store / compare the hash). */
@@ -37,7 +44,7 @@ export async function generatePat(): Promise<{ raw: string; hash: string; prefix
   return { raw, hash: await hashToken(raw), prefix: raw.slice(0, 12) };
 }
 
-/** A service-role client — used ONLY for PAT lookup and session minting, never tool data. */
+/** A service-role client — used ONLY for token lookup and session minting, never tool data. */
 export function adminClient(): SupabaseClient {
   return createClient(SUPABASE_URL, SERVICE_ROLE, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -45,11 +52,46 @@ export function adminClient(): SupabaseClient {
 }
 
 /**
- * Validate a raw PAT. Returns the owning user or throws (caller maps to 401).
- * Rejects revoked / expired tokens. Bumps last_used_at best-effort.
+ * Validate either an MCP OAuth 2.1 Bearer token (`tfp_oauth_...`) or a Personal
+ * Access Token (`tfp_pat_...`). Returns the owning user or throws (caller maps to 401).
  */
 export async function validatePat(admin: SupabaseClient, rawToken: string): Promise<ValidatedPat> {
-  if (!rawToken || !rawToken.startsWith(PAT_PREFIX)) {
+  if (!rawToken) throw new Error("Invalid access token");
+
+  if (rawToken.startsWith(OAUTH_PREFIX)) {
+    const tokenHash = await hashToken(rawToken);
+    const { data: row, error } = await admin
+      .from("mcp_oauth_tokens")
+      .select("id, user_id, organization_id, scope, expires_at, revoked_at")
+      .eq("access_token_hash", tokenHash)
+      .is("revoked_at", null)
+      .maybeSingle();
+
+    if (error || !row) throw new Error("Invalid or revoked OAuth token");
+    if (row.expires_at && new Date(row.expires_at).getTime() < Date.now()) {
+      throw new Error("OAuth access token expired");
+    }
+
+    const { data: userRes, error: userErr } = await admin.auth.admin.getUserById(row.user_id);
+    if (userErr || !userRes?.user?.email) throw new Error("Token owner no longer exists");
+
+    admin
+      .from("mcp_oauth_tokens")
+      .update({ last_used_at: new Date().toISOString() })
+      .eq("id", row.id)
+      .then(() => {}, () => {});
+
+    return {
+      userId: row.user_id,
+      email: userRes.user.email,
+      organizationId: row.organization_id,
+      tokenId: row.id,
+      authMethod: "oauth",
+      scope: row.scope,
+    };
+  }
+
+  if (!rawToken.startsWith(PAT_PREFIX)) {
     throw new Error("Invalid access token");
   }
   const tokenHash = await hashToken(rawToken);
@@ -70,14 +112,18 @@ export async function validatePat(admin: SupabaseClient, rawToken: string): Prom
   if (userErr || !userRes?.user?.email) throw new Error("Token owner no longer exists");
 
   // Best-effort usage timestamp; never fail the request on this.
-  admin.from("mcp_access_tokens").update({ last_used_at: new Date().toISOString() })
-    .eq("id", row.id).then(() => {}, () => {});
+  admin
+    .from("mcp_access_tokens")
+    .update({ last_used_at: new Date().toISOString() })
+    .eq("id", row.id)
+    .then(() => {}, () => {});
 
   return {
     userId: row.user_id,
     email: userRes.user.email,
     organizationId: row.organization_id,
     tokenId: row.id,
+    authMethod: "pat",
   };
 }
 
@@ -86,15 +132,9 @@ interface CachedSession {
   expiresAt: number;
 }
 
-// Per-instance cache so we don't mint a session on every MCP call. Keyed by user id.
 const sessionCache = new Map<string, CachedSession>();
-const SESSION_TTL_MS = 10 * 60 * 1000; // refresh well before the JWT's own expiry
+const SESSION_TTL_MS = 10 * 60 * 1000;
 
-/**
- * Return a Supabase client whose auth.uid() == the PAT owner, so all queries run
- * under that user's RLS. Mints a session via the magic-link trick used in
- * firebase-auth/index.ts and caches it briefly.
- */
 export async function getUserScopedClient(pat: ValidatedPat): Promise<SupabaseClient> {
   const cached = sessionCache.get(pat.userId);
   if (cached && cached.expiresAt > Date.now()) return cached.client;

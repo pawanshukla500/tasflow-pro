@@ -340,16 +340,10 @@ const MyTasks = () => {
               </>
             )}
             {hours && (
-              <>
-                <span className="opacity-30">·</span>
-                <span className="font-mono-num tabular-nums">{hours}</span>
-              </>
+              <span className="font-mono-num tabular-nums">{hours}</span>
             )}
             {task.department_name && (
-              <>
-                <span className="opacity-30">·</span>
-                <span className="truncate max-w-[120px]">{task.department_name}</span>
-              </>
+              <span className="truncate max-w-[120px]">{task.department_name}</span>
             )}
             <span className="sm:hidden inline-flex items-center gap-1.5">
               <span className="opacity-30">·</span>
@@ -461,7 +455,7 @@ const MyTasks = () => {
                     key={chip.label}
                     className="inline-flex flex-col justify-center rounded-md border bg-background px-2 py-1 min-w-[4.75rem]"
                   >
-                    <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground leading-none">
+                    <span className="text-[11px] font-medium text-muted-foreground leading-none">
                       {chip.label}
                     </span>
                     <span className={cn("text-[13px] font-semibold font-mono-num tabular-nums leading-tight mt-1", chip.tone)}>
@@ -624,7 +618,7 @@ const MyTasks = () => {
         )}
       </div>
 
-      {showCreate && <CreateTaskModal onClose={() => setShowCreate(false)} onCreated={fetchTasks} />}
+      {showCreate && <CreateTaskModal onClose={() => setShowCreate(false)} onCreated={() => void fetchTasks()} />}
       {showImport && (
         <Suspense fallback={null}>
           <ImportTasksModal onClose={() => setShowImport(false)} onImported={fetchTasks} />

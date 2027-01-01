@@ -65,6 +65,24 @@ Deno.serve(async (req) => {
     ).length
     const completionPct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0
 
+    // Week-by-week created vs completed chart buckets (Days 1-7, 8-14, 15-21, 22-31)
+    const buckets = [
+      { dateLabel: 'Week 1', primary: 0, secondary: 0 },
+      { dateLabel: 'Week 2', primary: 0, secondary: 0 },
+      { dateLabel: 'Week 3', primary: 0, secondary: 0 },
+      { dateLabel: 'Week 4+', primary: 0, secondary: 0 },
+    ]
+    for (const t of orgTasks) {
+      if (t.created_at) {
+        const day = Math.min(31, Math.max(1, Number(t.created_at.slice(8, 10)) || 1))
+        buckets[Math.min(3, Math.floor((day - 1) / 7))].primary++
+      }
+      if (t.status === 'done' && t.completed_at) {
+        const day = Math.min(31, Math.max(1, Number(t.completed_at.slice(8, 10)) || 1))
+        buckets[Math.min(3, Math.floor((day - 1) / 7))].secondary++
+      }
+    }
+
     const dispatch = await dispatchTransactionalEmail({
       supabaseUrl,
       serviceRoleKey: serviceKey,
@@ -78,6 +96,7 @@ Deno.serve(async (req) => {
         completedTasks,
         overdueTasks,
         completionPct,
+        weeklyTrend: buckets,
       },
     })
     results.push({

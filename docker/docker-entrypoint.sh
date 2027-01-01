@@ -13,6 +13,15 @@ export VITE_FIREBASE_APP_ID="${VITE_FIREBASE_APP_ID:-}"
 export VITE_FIREBASE_MEASUREMENT_ID="${VITE_FIREBASE_MEASUREMENT_ID:-}"
 
 envsubst < /etc/runtime-env.js.template > /usr/share/nginx/html/runtime-env.js
+if [ -n "$VITE_SUPABASE_URL" ]; then
+  export OAUTH_APP_URL="${VITE_APP_URL:-https://task.youthnic.shop}"
+  export OAUTH_APP_URL="${OAUTH_APP_URL%/}"
+  export OAUTH_SUPABASE_URL="${VITE_SUPABASE_URL%/}"
+  mkdir -p /usr/share/nginx/html/.well-known
+  envsubst '${OAUTH_APP_URL} ${OAUTH_SUPABASE_URL}' \
+    < /etc/oauth-authorization-server.json.template \
+    > /usr/share/nginx/html/.well-known/oauth-authorization-server
+fi
 if [ -n "$VITE_FIREBASE_API_KEY" ]; then
   echo "[taskflow] runtime-env.js OK (VITE_FIREBASE_API_KEY set)"
 else
