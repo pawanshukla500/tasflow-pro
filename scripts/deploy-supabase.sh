@@ -174,9 +174,10 @@ deploy_function() {
 }
 
 echo "==> Deploying edge functions..."
-MCP_FUNCTIONS=(mcp-server issue-mcp-token)
+MCP_FUNCTIONS=(mcp-server mcp-oauth issue-mcp-token)
 GOOGLE_FUNCTIONS=(
   google-oauth-start google-oauth-callback google-disconnect google-calendar-sync
+  email-account-connect email-sync
 )
 CORE_FUNCTIONS=(
   firebase-auth create-team-member delete-team-member register-organization
@@ -190,7 +191,7 @@ CORE_FUNCTIONS=(
 )
 for fn in "${MCP_FUNCTIONS[@]}"; do
   echo "  - $fn"
-  if [[ "$fn" == "mcp-server" ]]; then
+  if [[ "$fn" == "mcp-server" || "$fn" == "mcp-oauth" ]]; then
     deploy_function "$fn" --no-verify-jwt
   else
     deploy_function "$fn"
@@ -249,5 +250,5 @@ if [[ "$DB_PUSH_OK" -eq 1 ]]; then
 else
   echo " Supabase edge functions deployed (migrations had warnings)."
 fi
-echo " MCP URL: https://${PROJECT_REF}.supabase.co/functions/v1/mcp-server"
+echo " MCP URL: https://task.youthnic.shop/mcp (upstream: https://${PROJECT_REF}.supabase.co/functions/v1/mcp-server)"
 echo "============================================"

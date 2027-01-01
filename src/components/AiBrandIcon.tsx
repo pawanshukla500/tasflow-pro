@@ -15,6 +15,10 @@ import geminiColorSvg from "@lobehub/icons-static-svg/icons/gemini-color.svg?raw
 import googleColorSvg from "@lobehub/icons-static-svg/icons/google-color.svg?raw";
 import microsoftColorSvg from "@lobehub/icons-static-svg/icons/microsoft-color.svg?raw";
 import anthropicSvg from "@lobehub/icons-static-svg/icons/anthropic.svg?raw";
+import hermesAgentSvg from "@lobehub/icons-static-svg/icons/hermesagent.svg?raw";
+import openclawColorSvg from "@lobehub/icons-static-svg/icons/openclaw-color.svg?raw";
+import n8nColorSvg from "@lobehub/icons-static-svg/icons/n8n-color.svg?raw";
+import lobotSvg from "@lobehub/icons-static-svg/icons/lobot.svg?raw";
 
 export type AiBrandId =
   | "chatgpt"
@@ -33,7 +37,12 @@ export type AiBrandId =
   | "gemini"
   | "google"
   | "microsoft"
-  | "anthropic";
+  | "anthropic"
+  | "hermes"
+  | "openbot"
+  | "openclaw"
+  | "n8n"
+  | "bot";
 
 const BRAND_SVG_MAP: Record<AiBrandId, string> = {
   chatgpt: openaiSvg,
@@ -53,6 +62,11 @@ const BRAND_SVG_MAP: Record<AiBrandId, string> = {
   google: googleColorSvg,
   microsoft: microsoftColorSvg,
   anthropic: anthropicSvg,
+  hermes: hermesAgentSvg,
+  openbot: openclawColorSvg,
+  openclaw: openclawColorSvg,
+  n8n: n8nColorSvg,
+  bot: lobotSvg,
 };
 
 /**
@@ -81,6 +95,9 @@ function scopeSvgIds(raw: string, uid: string): string {
 
 export function resolveAiBrandFromHint(hint?: string | null): AiBrandId {
   const norm = (hint || "").trim().toLowerCase();
+  if (norm.includes("hermes")) return "hermes";
+  if (norm.includes("openbot") || norm.includes("openclaw") || norm.includes("claw")) return "openbot";
+  if (norm.includes("n8n")) return "n8n";
   if (norm.includes("codex")) return "codex";
   if (norm.includes("chatgpt") || norm.includes("openai")) return "chatgpt";
   if (norm.includes("claude-code") || norm.includes("claude code")) return "claude-code";
@@ -93,6 +110,9 @@ export function resolveAiBrandFromHint(hint?: string | null): AiBrandId {
   if (norm.includes("gemini")) return "gemini";
   if (norm.includes("google") || norm.includes("gmail")) return "google";
   if (norm.includes("microsoft") || norm.includes("outlook")) return "microsoft";
+  if (norm.includes("bot") || norm.includes("agent") || norm.includes("telegram") || norm.includes("discord")) {
+    return "bot";
+  }
   return "mcp";
 }
 
@@ -104,7 +124,7 @@ interface AiBrandIconProps {
 }
 
 /**
- * Renders official AI model, provider, and agent brand SVG marks sourced from
+ * Renders official AI model, provider, bot, and agent brand SVG marks sourced from
  * `@lobehub/icons-static-svg` (per https://icons.lobehub.com/skills.md).
  */
 export function AiBrandIcon({ brand, size = 18, className, label }: AiBrandIconProps) {

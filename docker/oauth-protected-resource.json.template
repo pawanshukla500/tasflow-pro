@@ -1,0 +1,17 @@
+{
+  "resource": "${OAUTH_APP_URL}/mcp",
+  "authorization_servers": ["${OAUTH_APP_URL}"],
+  "bearer_methods_supported": ["header"],
+  "scopes_supported": [
+    "tasks:read",
+    "tasks:write",
+    "projects:read",
+    "projects:write",
+    "inbox:read",
+    "inbox:write",
+    "workflows:read",
+    "workflows:write"
+  ],
+  "resource_name": "TaskFlow Pro MCP Server",
+  "resource_documentation": "${OAUTH_APP_URL}/integrations"
+}

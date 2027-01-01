@@ -10,9 +10,9 @@ import { adminClient, getUserScopedClient, validatePat } from "../_shared/mcp-au
 import { allTools, toolsByName, type ToolContext } from "./tools/index.ts";
 
 const PROTOCOL_VERSION = "2025-06-18";
-const SERVER_INFO = { name: "taskflow-pro", version: "2.0.0", title: "TaskFlow Pro" };
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
-const RESOURCE_METADATA_URL = `${SUPABASE_URL}/functions/v1/mcp-oauth/.well-known/oauth-protected-resource`;
+const SERVER_INFO = { name: "taskflow-pro", version: "2.1.0", title: "TaskFlow Pro" };
+const APP_URL = (Deno.env.get("APP_URL") || "https://task.youthnic.shop").replace(/\/$/, "");
+const RESOURCE_METADATA_URL = `${APP_URL}/.well-known/oauth-protected-resource/mcp`;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { mcpClientSnippets, mcpOAuthEndpoints, MCP_OAUTH_PROVIDERS } from "@/lib/mcpTokens";
+import {
+  mcpBotSnippets,
+  mcpClientSnippets,
+  mcpOAuthEndpoints,
+  mcpServerUrl,
+  MCP_BOT_CONNECTORS,
+  MCP_OAUTH_PROVIDERS,
+} from "@/lib/mcpTokens";
 import {
   applyTaskWriteup,
   assigneeIdsForCaller,
@@ -9,7 +16,7 @@ import {
   taskDeepLink,
 } from "../../supabase/functions/mcp-server/tools/assign";
 
-const URL = "https://nekdjoquirhecmejuoba.supabase.co/functions/v1/mcp-server";
+const URL = "https://task.youthnic.shop/mcp";
 
 describe("MCP client snippets", () => {
   const s = mcpClientSnippets(URL);
@@ -79,14 +86,42 @@ describe("MCP client snippets", () => {
     expect(live.vscode).toContain('"servers"');
   });
 
-  it("exposes OAuth 2.1 + PKCE metadata for ChatGPT, Claude, and Grok", () => {
+  it("exposes branded HTTPS MCP URL and OAuth 2.1 + PKCE metadata for ChatGPT, Claude, Grok, and bots", () => {
+    const serverUrl = mcpServerUrl();
+    expect(serverUrl).toBe("https://task.youthnic.shop/mcp");
+
     const oauth = mcpOAuthEndpoints();
-    expect(oauth.protectedResourceMetadata).toContain("/functions/v1/mcp-oauth/.well-known/oauth-protected-resource");
-    expect(oauth.authServerMetadata).toBe(`${oauth.issuer}/.well-known/oauth-authorization-server`);
-    expect(oauth.approveUrl).toContain("/functions/v1/mcp-oauth/approve");
-    expect(oauth.tokenUrl).toContain("/functions/v1/mcp-oauth/token");
-    expect(oauth.registrationUrl).toContain("/functions/v1/mcp-oauth/register");
-    expect(oauth.authorizeUrl).toContain("/oauth/authorize");
+    expect(oauth.serverUrl).toBe("https://task.youthnic.shop/mcp");
+    expect(oauth.issuer).toBe("https://task.youthnic.shop");
+    expect(oauth.protectedResourceMetadata).toBe(
+      "https://task.youthnic.shop/.well-known/oauth-protected-resource/mcp",
+    );
+    expect(oauth.authServerMetadata).toBe(
+      "https://task.youthnic.shop/.well-known/oauth-authorization-server",
+    );
+    expect(oauth.tokenUrl).toBe("https://task.youthnic.shop/oauth/token");
+    expect(oauth.registrationUrl).toBe("https://task.youthnic.shop/oauth/register");
+    expect(oauth.revocationUrl).toBe("https://task.youthnic.shop/oauth/revoke");
+    expect(oauth.authorizeUrl).toBe("https://task.youthnic.shop/oauth/authorize");
     expect(MCP_OAUTH_PROVIDERS.map((p) => p.id)).toEqual(["chatgpt", "claude", "grok"]);
+  });
+
+  it("generates ready-to-paste MCP configs for Hermes Agent, OpenBot/OpenClaw, n8n, and custom bots", () => {
+    expect(MCP_BOT_CONNECTORS.map((b) => b.id)).toEqual([
+      "hermes",
+      "openbot",
+      "n8n",
+      "custom_bot",
+    ]);
+    const bots = mcpBotSnippets("https://task.youthnic.shop/mcp", "tfp_pat_bot123");
+    expect(bots.hermesYaml).toContain("https://task.youthnic.shop/mcp");
+    expect(bots.hermesYaml).toContain("streamable_http");
+    expect(bots.hermesYaml).toContain("Bearer tfp_pat_bot123");
+    expect(bots.openbotJson).toContain("https://task.youthnic.shop/mcp");
+    expect(bots.openbotJson).toContain("Bearer tfp_pat_bot123");
+    expect(bots.n8nConfig).toContain("httpStreamable");
+    expect(bots.customBotCurl).toContain("https://task.youthnic.shop/mcp");
+    expect(bots.customBotJs).toContain("get_project_document");
+    expect(bots.oauthRegisterCurl).toContain("https://task.youthnic.shop/oauth/register");
   });
 });

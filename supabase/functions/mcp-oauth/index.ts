@@ -108,15 +108,16 @@ Deno.serve(async (req) => {
 
   // RFC 8414 §3.1: host-only issuer (no path component) resolves cleanly to
   // `${APP_URL}/.well-known/oauth-authorization-server` served by the app origin (nginx),
-  // while OAuth API endpoints live on the Supabase Edge Function base URL.
+  // while `/mcp` and `/oauth/{register,token,approve,revoke}` proxy cleanly from the branded domain.
   const issuer = APP_URL;
-  const oauthBase = `${SUPABASE_URL}/functions/v1/mcp-oauth`;
-  const mcpResource = `${SUPABASE_URL}/functions/v1/mcp-server`;
+  const mcpResource = `${APP_URL}/mcp`;
 
-  // 1. RFC 9728 Protected Resource Metadata
+  // 1. RFC 9728 Protected Resource Metadata (supports both root and /mcp path-inserted lookup)
   if (
     req.method === "GET" &&
-    (subPath === "/.well-known/oauth-protected-resource" || endpointParam === "protected-resource")
+    (subPath === "/.well-known/oauth-protected-resource" ||
+      subPath === "/.well-known/oauth-protected-resource/mcp" ||
+      endpointParam === "protected-resource")
   ) {
     return json({
       resource: mcpResource,
@@ -138,9 +139,9 @@ Deno.serve(async (req) => {
     return json({
       issuer,
       authorization_endpoint: `${APP_URL}/oauth/authorize`,
-      token_endpoint: `${oauthBase}/token`,
-      registration_endpoint: `${oauthBase}/register`,
-      revocation_endpoint: `${oauthBase}/revoke`,
+      token_endpoint: `${APP_URL}/oauth/token`,
+      registration_endpoint: `${APP_URL}/oauth/register`,
+      revocation_endpoint: `${APP_URL}/oauth/revoke`,
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
       grant_types_supported: ["authorization_code", "refresh_token"],
