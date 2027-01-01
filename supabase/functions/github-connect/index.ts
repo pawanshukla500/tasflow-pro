@@ -29,6 +29,11 @@ function randomSecretHex(bytes = 24): string {
 const SAFE_REPO_COLUMNS =
   "id, organization_id, project_id, github_account_id, repo_owner, repo_name, repo_full_name, default_branch, webhook_id, sync_enabled, last_synced_at, last_sync_status, last_sync_error, created_by, created_at, updated_at";
 
+function isSameOrg(callerOrgId: string | null, rowOrgId: unknown): boolean {
+  const target = typeof rowOrgId === "string" ? rowOrgId : null;
+  return callerOrgId ? target === callerOrgId : target === null;
+}
+
 async function loadCallerRoles(
   admin: Awaited<ReturnType<typeof requireUser>>["admin"],
   userId: string,
@@ -113,7 +118,7 @@ Deno.serve(async (req) => {
         .eq("id", accountId)
         .maybeSingle();
       if (!acct) return json({ error: "GitHub account not found" }, 404);
-      if (orgId && acct.organization_id && acct.organization_id !== orgId) {
+      if (!isSameOrg(orgId, acct.organization_id)) {
         return json({ error: "Account is not in your organization" }, 403);
       }
       if (!isAdminOrMd && acct.user_id !== user.id) {
@@ -159,7 +164,7 @@ Deno.serve(async (req) => {
         .eq("id", projectId)
         .maybeSingle();
       if (projErr || !project) return json({ error: "Project not found" }, 404);
-      if (orgId && project.organization_id && project.organization_id !== orgId) {
+      if (!isSameOrg(orgId, project.organization_id)) {
         return json({ error: "Project is not in your organization" }, 403);
       }
       if (!isManagerOrAbove && project.created_by !== user.id) {
@@ -306,7 +311,7 @@ Deno.serve(async (req) => {
         .eq("id", repoId)
         .maybeSingle();
       if (!repoRow) return json({ error: "Repository connection not found" }, 404);
-      if (orgId && repoRow.organization_id && repoRow.organization_id !== orgId) {
+      if (!isSameOrg(orgId, repoRow.organization_id)) {
         return json({ error: "Repository connection is not in your organization" }, 403);
       }
       if (!isManagerOrAbove && repoRow.created_by !== user.id) {
@@ -329,7 +334,7 @@ Deno.serve(async (req) => {
         .eq("id", repoId)
         .maybeSingle();
       if (!repoRow) return json({ error: "Repository connection not found" }, 404);
-      if (orgId && repoRow.organization_id && repoRow.organization_id !== orgId) {
+      if (!isSameOrg(orgId, repoRow.organization_id)) {
         return json({ error: "Repository connection is not in your organization" }, 403);
       }
       if (!isManagerOrAbove && repoRow.created_by !== user.id) {

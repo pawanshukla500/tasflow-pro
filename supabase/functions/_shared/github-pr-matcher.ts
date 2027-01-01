@@ -184,10 +184,16 @@ export function matchPrToTasks(
         }
       }
     }
-    // Always index workspace default TSK-<hash> key as fallback.
+    // Always index workspace default TSK-<hash> (and explicit TSK-<issue_number> when present) as fallback.
     const tskKey = formatTaskIssueKey("TSK", task.id, null);
     if (!byIssueKey.has(tskKey)) {
       byIssueKey.set(tskKey, task);
+    }
+    if (typeof task.issue_number === "number" && task.issue_number > 0) {
+      const explicitTskKey = formatTaskIssueKey("TSK", task.id, task.issue_number);
+      if (!byIssueKey.has(explicitTskKey)) {
+        byIssueKey.set(explicitTskKey, task);
+      }
     }
   }
 

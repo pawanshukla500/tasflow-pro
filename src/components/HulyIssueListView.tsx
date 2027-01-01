@@ -398,7 +398,11 @@ export function HulyIssueListView({
                           </button>
 
                           {/* Clickable GitHub PR Icon beside linked task (Huly placement) */}
-                          <TaskGitHubPrBadge prs={prsByTaskId?.get(task.id)} compact />
+                          <TaskGitHubPrBadge
+                            prs={prsByTaskId?.get(task.id)}
+                            compact
+                            className="hidden sm:inline-flex"
+                          />
 
                           {/* Section / Workstream chip */}
                           {sectionName && (

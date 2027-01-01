@@ -172,8 +172,8 @@ export default function IntegrationsPage() {
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <div className="inline-flex items-center rounded-md border border-border bg-background/60 p-0.5 overflow-x-auto">
+        <div className="flex items-center gap-1.5 flex-wrap max-w-full min-w-0">
+          <div className="inline-flex max-w-full min-w-0 items-center rounded-md border border-border bg-background/60 p-0.5 overflow-x-auto">
             <button
               type="button"
               aria-pressed={section === "mcp"}

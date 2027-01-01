@@ -244,6 +244,11 @@ export async function verifyCompressedBackupArchive(
   }
   if (!archive.firebase_firestore || typeof archive.firebase_firestore !== "object") {
     errors.push("Missing firebase_firestore payload");
+  } else if (
+    archive.firebase_firestore.status === "error" ||
+    archive.firebase_firestore.status === "not_provisioned"
+  ) {
+    errors.push(`Firebase Firestore backup incomplete (status=${archive.firebase_firestore.status})`);
   }
 
   const tables = archive.postgres?.tables || {};

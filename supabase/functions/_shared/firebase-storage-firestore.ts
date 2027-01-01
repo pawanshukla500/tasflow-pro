@@ -25,6 +25,7 @@ function b64url(buf: ArrayBuffer | Uint8Array): string {
 
 function pemToArrayBuffer(pem: string): ArrayBuffer {
   const b64 = pem
+    .replace(/\\n/g, "\n")
     .replace(/-----BEGIN [^-]+-----/g, "")
     .replace(/-----END [^-]+-----/g, "")
     .replace(/\s+/g, "");

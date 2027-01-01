@@ -63,14 +63,35 @@ function sanitizeRowForFirestore(row: Record<string, unknown> & { id: string }):
   return clean as Record<string, unknown> & { id: string };
 }
 
+const TABLE_ORDER_COLUMN: Record<string, string> = {
+  task_assignees: "task_id",
+  department_managers: "department_id",
+};
+
 async function exportAllRows(
   admin: SupabaseClient,
   table: string,
 ): Promise<Record<string, unknown>[]> {
   const PAGE = 1000;
   const rows: Record<string, unknown>[] = [];
+  const primaryOrder = TABLE_ORDER_COLUMN[table] || "id";
+
   for (let offset = 0; ; offset += PAGE) {
-    const { data, error } = await admin.from(table).select("*").range(offset, offset + PAGE - 1);
+    let { data, error } = await admin
+      .from(table)
+      .select("*")
+      .order(primaryOrder, { ascending: true })
+      .range(offset, offset + PAGE - 1);
+
+    // Fallback to created_at ordering if a table lacks the expected primary key column.
+    if (error && /42703|does not exist/i.test(error.message) && error.message.includes(primaryOrder)) {
+      ({ data, error } = await admin
+        .from(table)
+        .select("*")
+        .order("created_at", { ascending: true })
+        .range(offset, offset + PAGE - 1));
+    }
+
     if (error) {
       // Never silently drop missing/inaccessible REQUIRED tables (including tasks & task-to-PR links).
       if (!REQUIRED_BACKUP_TABLES.has(table) && /does not exist|42P01|PGRST205|schema cache/i.test(error.message)) {
@@ -355,7 +376,11 @@ Deno.serve(async (req) => {
         .filter((r): r is Record<string, unknown> & { id: string } => typeof r.id === "string")
         .map(sanitizeRowForFirestore);
       const mirrorRes = await mirrorCollectionToFirestore(accessToken, projectId, col, rows);
-      if (mirrorRes.status === "not_provisioned") break;
+      if (mirrorRes.status === "not_provisioned") {
+        throw new Error(
+          `Firebase Firestore database is not provisioned for project "${projectId}"; cannot mark Firebase backup verified.`,
+        );
+      }
       if (mirrorRes.status === "error") {
         throw new Error(`Firebase Firestore mirror failed for "${col}": ${mirrorRes.error || "commit error"}`);
       }
@@ -364,6 +389,11 @@ Deno.serve(async (req) => {
     const fsExport = await exportFirestoreDatabase(accessToken, projectId, [
       ...FIRESTORE_MIRROR_COLLECTIONS,
     ]);
+    if (fsExport.status === "not_provisioned") {
+      throw new Error(
+        `Firebase Firestore database is not provisioned for project "${projectId}"; cannot export Firebase database.`,
+      );
+    }
     if (fsExport.status === "error") {
       throw new Error(`Firebase Firestore export failed: ${fsExport.error || "export error"}`);
     }
