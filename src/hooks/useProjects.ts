@@ -1,5 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { listProjects, type ProjectWrite, createProject, updateProject, archiveProject, getProject } from "@/lib/projectsApi";
+import {
+  listProjects,
+  type ProjectWrite,
+  createProject,
+  updateProject,
+  archiveProject,
+  restoreProject,
+  deleteProject,
+  getProject,
+} from "@/lib/projectsApi";
 import type { ProjectRow } from "@/lib/projects";
 
 export const projectsKeys = {
@@ -39,7 +48,11 @@ export function useProject(id: string | undefined) {
 
 export function useProjectMutations() {
   const queryClient = useQueryClient();
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: projectsKeys.all });
+  const invalidate = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: projectsKeys.all }),
+      queryClient.invalidateQueries({ queryKey: ["project-task-counts-v2"] }),
+    ]);
   return {
     create: async (input: ProjectWrite) => {
       const row = await createProject(input);
@@ -54,6 +67,17 @@ export function useProjectMutations() {
     archive: async (id: string) => {
       await archiveProject(id);
       await invalidate();
+    },
+    restore: async (id: string) => {
+      await restoreProject(id);
+      await invalidate();
+    },
+    remove: async (id: string, options?: { deleteTasks?: boolean }) => {
+      await deleteProject(id, options);
+      await Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+      ]);
     },
   };
 }

@@ -41,7 +41,12 @@ vi.mock("@/hooks/useProjects", () => ({
     project: currentProject,
     loading: false,
   }),
-  useProjectMutations: () => ({ update: updateProject, archive: vi.fn() }),
+  useProjectMutations: () => ({
+    update: updateProject,
+    archive: vi.fn(),
+    restore: vi.fn(),
+    remove: vi.fn(),
+  }),
 }));
 
 vi.mock("@/hooks/useTasks", () => ({

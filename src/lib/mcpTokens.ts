@@ -127,11 +127,16 @@ export const MCP_OAUTH_PROVIDERS: {
 
 export const MCP_CATALOG_TOOLS = [
   { group: "Coding Agents", name: "sync_coding_work", desc: "Find/create project + assigned task and append progress notes" },
-  { group: "Projects (P0 to P3)", name: "list_projects", desc: "List active projects with optional P0/P1/P2/P3 tier filter" },
+  { group: "Projects (P0 to P3)", name: "list_projects", desc: "List active projects with Project ID, key, and optional P0/P1/P2/P3 filter" },
+  { group: "Projects (P0 to P3)", name: "get_project_document", desc: "Pull full DOCX/Markdown project brief, workstreams, members & tasks by Project ID" },
+  { group: "Projects (P0 to P3)", name: "update_project_document", desc: "Update project charter, priority tier (P0 to P3), lifecycle status, or dates" },
   { group: "Projects (P0 to P3)", name: "get_project_overview", desc: "Fetch project health, Working Now tasks, blockers & P0 to P3 breakdown" },
+  { group: "Projects (P0 to P3)", name: "list_project_tasks", desc: "List all tasks under a project by Project ID or project key" },
+  { group: "Projects (P0 to P3)", name: "create_project_task", desc: "Create a task directly inside a project using its Project ID" },
   { group: "Projects (P0 to P3)", name: "create_project", desc: "Create a new project space with tier, key, icon & default view" },
+  { group: "Projects (P0 to P3)", name: "delete_project", desc: "Permanently delete a project (optionally removing or unlinking its tasks)" },
   { group: "Projects (P0 to P3)", name: "list_project_sections", desc: "List workstream sections / milestones inside a project" },
-  { group: "Tasks & Issues", name: "list_tasks", desc: "Query tasks by status, priority (P0 to P3), project, or department" },
+  { group: "Tasks & Issues", name: "list_tasks", desc: "Query tasks by status, priority (P0 to P3), project ID, or department" },
   { group: "Tasks & Issues", name: "list_my_tasks", desc: "List open issues assigned to the connected user" },
   { group: "Tasks & Issues", name: "create_task", desc: "Create an issue assigned to you or teammates with dependencies" },
   { group: "Tasks & Issues", name: "update_task", desc: "Update status, priority, dates, project, or dependencies" },

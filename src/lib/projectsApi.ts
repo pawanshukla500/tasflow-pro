@@ -8,6 +8,7 @@ import {
   normalizeProjectHealth,
   normalizeProjectLifecycleStatus,
   normalizeProjectTier,
+  removeLocalProjectMeta,
   saveLocalProjectMeta,
   type ProjectHealthStatus,
   type ProjectLifecycleStatus,
@@ -252,6 +253,52 @@ export async function updateProject(id: string, patch: Partial<ProjectWrite>): P
 }
 
 export async function archiveProject(id: string): Promise<void> {
-  const { error } = await supabase.from("projects").update({ status: "archived" }).eq("id", id);
+  const { data, error } = await supabase
+    .from("projects")
+    .update({ status: "archived" })
+    .eq("id", id)
+    .select("id");
   if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new Error("Project could not be archived. Check your permissions.");
+  }
+}
+
+export async function restoreProject(id: string): Promise<void> {
+  const { data, error } = await supabase
+    .from("projects")
+    .update({ status: "active" })
+    .eq("id", id)
+    .select("id");
+  if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new Error("Project could not be restored. Check your permissions.");
+  }
+}
+
+export async function deleteProject(
+  id: string,
+  options: { deleteTasks?: boolean } = {},
+): Promise<void> {
+  const projectId = id.trim();
+  if (!projectId) throw new Error("Project ID is required");
+
+  if (options.deleteTasks) {
+    const { error: tasksErr } = await supabase
+      .from("tasks")
+      .delete()
+      .eq("project_id", projectId);
+    if (tasksErr) throw tasksErr;
+  }
+
+  const { data, error } = await supabase
+    .from("projects")
+    .delete()
+    .eq("id", projectId)
+    .select("id");
+  if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new Error("Project could not be deleted. Only creators, org admins, or Directors can permanently delete a project.");
+  }
+  removeLocalProjectMeta(projectId);
 }

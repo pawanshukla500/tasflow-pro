@@ -41,10 +41,13 @@ const TOOL_REQUIRED_SCOPE: Record<string, string> = {
   list_projects: "projects:read",
   get_project: "projects:read",
   get_project_overview: "projects:read",
+  get_project_document: "projects:read",
   list_project_sections: "projects:read",
   lookup_entities: "projects:read",
   create_project: "projects:write",
   update_project: "projects:write",
+  update_project_document: "projects:write",
+  delete_project: "projects:write",
   create_project_section: "projects:write",
   // Inbox & Chat
   list_notifications: "inbox:read",
@@ -66,6 +69,7 @@ const TOOL_REQUIRED_SCOPE: Record<string, string> = {
   list_departments: "tasks:read",
   list_team_members: "tasks:read",
   list_tasks: "tasks:read",
+  list_project_tasks: "tasks:read",
   list_my_tasks: "tasks:read",
   get_task: "tasks:read",
   list_task_attachments: "tasks:read",
@@ -80,6 +84,7 @@ const TOOL_REQUIRED_SCOPE: Record<string, string> = {
   list_kras: "tasks:read",
   list_kpis: "tasks:read",
   create_task: "tasks:write",
+  create_project_task: "tasks:write",
   update_task: "tasks:write",
   complete_task: "tasks:write",
   delete_task: "tasks:write",
@@ -123,7 +128,7 @@ async function dispatch(msg: JsonRpcMessage, ctx: ToolContext): Promise<object |
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
         instructions:
-          "You are the connected TaskFlow user. At the start of coding work call sync_coding_work with the project name and a clear task title so a project exists and a task is assigned to you. Keep calling it with task_id and progress_note as you go (in_progress → in_review → done). Git commits, PRs, and CI stay in git/gh.",
+          "You are the connected TaskFlow user. Each project has a unique project_id (UUID) and key (e.g. OPS). Use get_project_document to pull the full project brief/DOCX context, list_project_tasks to inspect all tasks inside a project, and create_project_task or create_task with project_id to add tasks. For coding sessions call sync_coding_work with project_name and task_title, then pass task_id and progress_note as work moves in_progress -> in_review -> done.",
       });
 
     case "notifications/initialized":

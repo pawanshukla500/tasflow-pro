@@ -256,6 +256,18 @@ export function saveLocalProjectMeta(projectId: string, patch: LocalProjectMeta)
   }
 }
 
+export function removeLocalProjectMeta(projectId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const all = readAllLocalProjectMeta();
+    if (!(projectId in all)) return;
+    delete all[projectId];
+    window.localStorage.setItem(LOCAL_PROJECT_META_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function groupProjectsByTier<T extends Pick<ProjectRow, "priority_tier">>(
   projects: T[],
 ): Record<ProjectPriorityTier, T[]> {

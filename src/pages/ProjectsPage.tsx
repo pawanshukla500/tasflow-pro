@@ -5,17 +5,22 @@ import {
   Archive,
   ChevronDown,
   ChevronRight,
+  Copy,
   FolderKanban,
   LayoutGrid,
   List,
   MoreHorizontal,
   Plus,
+  RotateCcw,
   Search,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/EmptyState";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
+import { DeleteProjectDialog } from "@/components/DeleteProjectDialog";
+import { shortProjectId } from "@/lib/projectDocx";
 import {
   HulyPriorityIcon,
   ProjectGlyph,
@@ -71,9 +76,10 @@ export default function ProjectsPage() {
   const [search, setSearch] = useState("");
   const [collapsedTiers, setCollapsedTiers] = useState<Record<string, boolean>>({});
   const { projects, loading } = useProjects(showArchived);
-  const { update, archive } = useProjectMutations();
+  const { update, archive, restore, remove } = useProjectMutations();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ProjectRow | null>(null);
+  const [deletingProject, setDeletingProject] = useState<ProjectWithStats | null>(null);
 
   const tierParam = searchParams.get("tier");
   const activeTierFilter: ProjectPriorityTier | "all" = isProjectPriorityTier(tierParam)
@@ -254,6 +260,15 @@ export default function ProjectsPage() {
     }
   };
 
+  const handleCopyProjectId = async (project: ProjectRow) => {
+    try {
+      await navigator.clipboard.writeText(project.id);
+      toast.success(`Copied MCP Project ID for ${project.name}`);
+    } catch {
+      toast.error("Could not copy Project ID");
+    }
+  };
+
   const renderProjectRow = (project: ProjectWithStats) => {
     const total = project.openTaskCount + project.doneTaskCount;
     const pct = total > 0 ? Math.round((project.doneTaskCount / total) * 100) : 0;
@@ -285,6 +300,19 @@ export default function ProjectsPage() {
             <ProjectGlyph icon={project.icon} color={project.color} className="h-3.5 w-3.5" />
           </span>
           <span className="huly-mono-key w-[44px] shrink-0">{identifier}</span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleCopyProjectId(project);
+            }}
+            title={`Copy MCP Project ID: ${project.id}`}
+            aria-label={`Copy MCP Project ID for ${project.name}`}
+            className="hidden md:inline-flex items-center gap-1 rounded border border-border/60 bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors shrink-0 cursor-pointer"
+          >
+            <span>{shortProjectId(project.id)}</span>
+            <Copy className="h-2.5 w-2.5 opacity-70" />
+          </button>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[13.5px] font-medium text-foreground truncate group-hover:text-primary transition-colors">
@@ -423,7 +451,7 @@ export default function ProjectsPage() {
                 <MoreHorizontal className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuItem onClick={() => navigate(`/projects/${project.id}?view=overview`)}>
                 Overview & Working
               </DropdownMenuItem>
@@ -434,6 +462,10 @@ export default function ProjectsPage() {
                 Kanban Board
               </DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => void handleCopyProjectId(project)}>
+                <Copy className="h-3.5 w-3.5 mr-2" />
+                Copy Project ID (MCP)
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
                   setEditing(project);
@@ -442,9 +474,8 @@ export default function ProjectsPage() {
               >
                 Edit project
               </DropdownMenuItem>
-              {project.status === "active" && (
+              {project.status === "active" ? (
                 <DropdownMenuItem
-                  className="text-destructive"
                   onClick={async () => {
                     try {
                       await archive(project.id);
@@ -454,9 +485,32 @@ export default function ProjectsPage() {
                     }
                   }}
                 >
+                  <Archive className="h-3.5 w-3.5 mr-2" />
                   Archive
                 </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  onClick={async () => {
+                    try {
+                      await restore(project.id);
+                      toast.success("Project restored");
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Could not restore");
+                    }
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5 mr-2" />
+                  Restore
+                </DropdownMenuItem>
               )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-destructive focus:text-destructive"
+                onClick={() => setDeletingProject(project)}
+              >
+                <Trash2 className="h-3.5 w-3.5 mr-2" />
+                Delete permanently
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -737,7 +791,92 @@ export default function ProjectsPage() {
                         </h3>
                       </div>
                     </div>
-                    <ProjectHealthBadge health={project.health_status} />
+                    <div
+                      className="flex items-center gap-1 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <ProjectHealthBadge health={project.health_status} />
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                            aria-label={`Project actions for ${project.name}`}
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-48">
+                          <DropdownMenuItem onClick={() => void handleCopyProjectId(project)}>
+                            <Copy className="h-3.5 w-3.5 mr-2" />
+                            Copy Project ID (MCP)
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setEditing(project);
+                              setDialogOpen(true);
+                            }}
+                          >
+                            Edit project
+                          </DropdownMenuItem>
+                          {project.status === "active" ? (
+                            <DropdownMenuItem
+                              onClick={async () => {
+                                try {
+                                  await archive(project.id);
+                                  toast.success("Project archived");
+                                } catch (err) {
+                                  toast.error(err instanceof Error ? err.message : "Could not archive");
+                                }
+                              }}
+                            >
+                              <Archive className="h-3.5 w-3.5 mr-2" />
+                              Archive
+                            </DropdownMenuItem>
+                          ) : (
+                            <DropdownMenuItem
+                              onClick={async () => {
+                                try {
+                                  await restore(project.id);
+                                  toast.success("Project restored");
+                                } catch (err) {
+                                  toast.error(err instanceof Error ? err.message : "Could not restore");
+                                }
+                              }}
+                            >
+                              <RotateCcw className="h-3.5 w-3.5 mr-2" />
+                              Restore
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-destructive focus:text-destructive"
+                            onClick={() => setDeletingProject(project)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 mr-2" />
+                            Delete permanently
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-muted-foreground truncate">
+                      ID: <code className="font-mono">{shortProjectId(project.id)}</code>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleCopyProjectId(project);
+                      }}
+                      className="inline-flex items-center gap-1 text-primary hover:underline shrink-0 cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Copy ID
+                    </button>
                   </div>
                   <p className="text-xs text-muted-foreground line-clamp-2 min-h-[2rem]">
                     {project.description || "No charter description"}
@@ -766,6 +905,25 @@ export default function ProjectsPage() {
       </div>
 
       <CreateProjectDialog open={dialogOpen} onOpenChange={setDialogOpen} project={editing} />
+      <DeleteProjectDialog
+        project={deletingProject}
+        taskCount={deletingProject ? deletingProject.openTaskCount + deletingProject.doneTaskCount : 0}
+        open={Boolean(deletingProject)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingProject(null);
+        }}
+        onConfirm={async ({ deleteTasks }) => {
+          if (!deletingProject) return;
+          try {
+            await remove(deletingProject.id, { deleteTasks });
+            toast.success(`${deletingProject.name} permanently deleted`);
+            setDeletingProject(null);
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Could not delete project");
+            throw err;
+          }
+        }}
+      />
     </div>
   );
 }

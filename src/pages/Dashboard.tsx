@@ -67,7 +67,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { HomeKpiCard } from "@/components/HomeKpiCard";
-import { TaskPriorityBadge, TaskStatusBadge, TaskWorkloadRow, WorkloadOverview } from "@/components/task/TaskPresentation";
+import { DirectorOverviewSection } from "@/components/DirectorOverviewSection";
 import { PROJECT_BOARD_COLUMNS, countTasksByStatus } from "@/lib/projectPipeline";
 import { TASK_STATUS_LABELS } from "@/lib/taskPermissions";
 import { TASK_STATUS_CHART_COLORS } from "@/lib/taskWorkload";
@@ -196,8 +196,19 @@ const Dashboard = () => {
   const { user, accessScope } = useAuth();
   const { filterDepartments, filterProfiles, filterTasks } = useAccessScope();
   const navigate = useNavigate();
-  const [departments, setDepartments] = useState<any[]>([]);
-  const [profiles, setProfiles] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<
+    { id: string; name: string; color?: string | null; head_id?: string | null }[]
+  >([]);
+  const [profiles, setProfiles] = useState<
+    {
+      id: string;
+      name: string;
+      position?: string | null;
+      avatar_url?: string | null;
+      department_id?: string | null;
+      performance_score?: number | null;
+    }[]
+  >([]);
   const [workflows, setWorkflows] = useState<WorkflowRow[]>([]);
   const [workSlots, setWorkSlots] = useState<WorkSlot[]>(() => readWorkSlots());
   const [showCreate, setShowCreate] = useState(false);
@@ -653,6 +664,19 @@ const Dashboard = () => {
               />
             ))}
           </div>
+
+          {/* Director & Leadership Command Overview: Department Standings + People Live Focus */}
+          {showLeadershipPanels && (
+            <DirectorOverviewSection
+              departments={scopedDepartments}
+              profiles={scopedProfiles}
+              tasks={tasks}
+              projects={projects}
+              today={today}
+              onOpenTask={setEditingTask}
+              onOpenProject={(projectId) => navigate(`/projects/${projectId}?view=overview`)}
+            />
+          )}
 
           {/* Huly Project Lifecycle Spaces + Today's Time-Blocks */}
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-3.5">

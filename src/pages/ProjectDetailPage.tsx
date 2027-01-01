@@ -13,8 +13,20 @@ import {
   ListTodo,
   Users,
   ArrowDown,
+  MoreHorizontal,
+  Copy,
+  FileText,
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Breadcrumb,
@@ -28,6 +40,8 @@ import { EmptyState } from "@/components/EmptyState";
 import CreateTaskModal from "@/components/CreateTaskModal";
 import EditTaskModal from "@/components/EditTaskModal";
 import { CreateProjectDialog } from "@/components/CreateProjectDialog";
+import { DeleteProjectDialog } from "@/components/DeleteProjectDialog";
+import { ProjectMcpPopover } from "@/components/ProjectMcpPopover";
 import { ProjectPipelineBar } from "@/components/ProjectPipelineBar";
 import { ProjectBoardView } from "@/components/ProjectBoardView";
 import { ProjectSectionsEditor } from "@/components/ProjectSectionsEditor";
@@ -65,6 +79,7 @@ import {
   type ProjectPriorityTier,
 } from "@/lib/hulyTracker";
 import { addDaysIST, formatDateIST, todayIST } from "@/lib/time";
+import { downloadProjectDocx } from "@/lib/projectDocx";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -93,7 +108,7 @@ export default function ProjectDetailPage() {
     boundedMax: 800,
     enabled: !fixture,
   });
-  const { update, archive } = useProjectMutations();
+  const { update, archive, restore, remove } = useProjectMutations();
   const { sections } = useProjectSections(fixture ? undefined : id);
   const fixtureBundle = fixture ? buildProjectFixture() : null;
   const project = fixtureBundle?.project ?? remoteProject.project;
@@ -104,6 +119,7 @@ export default function ProjectDetailPage() {
   const [inspectTask, setInspectTask] = useState<TaskRow | null>(null);
   const [editingTask, setEditingTask] = useState<TaskRow | null>(null);
   const [editProjectOpen, setEditProjectOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [month, setMonth] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState(() => todayIST());
   const [focusStatus, setFocusStatus] = useState<ProjectPipelineStatus | null>(null);
@@ -357,32 +373,15 @@ export default function ProjectDetailPage() {
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-              <Button variant="outline" size="sm" className="h-8 px-2.5 text-xs" onClick={() => setEditProjectOpen(true)}>
-                <Pencil className="h-3.5 w-3.5 mr-1" />
-                Edit
-              </Button>
-              {project.status === "active" && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 px-2.5 text-xs"
-                  onClick={async () => {
-                    try {
-                      await archive(project.id);
-                      toast.success("Project archived");
-                      navigate("/projects");
-                    } catch (err) {
-                      toast.error(err instanceof Error ? err.message : "Could not archive");
-                    }
-                  }}
-                >
-                  <Archive className="h-3.5 w-3.5 mr-1" />
-                  Archive
-                </Button>
-              )}
+              <ProjectMcpPopover
+                project={project}
+                sections={sections}
+                tasks={scopedTasks}
+                workflows={workflows || []}
+              />
               <Button
                 size="sm"
-                className="h-8 px-2.5 text-xs"
+                className="h-8 px-2.5 text-xs cursor-pointer"
                 onClick={() => {
                   setCreateStatus("todo");
                   setShowCreate(true);
@@ -391,6 +390,93 @@ export default function ProjectDetailPage() {
                 <Plus className="h-3.5 w-3.5 mr-1" />
                 New issue
               </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-8 cursor-pointer"
+                    aria-label="Project actions"
+                    data-testid="project-detail-actions-menu"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem onClick={() => setEditProjectOpen(true)}>
+                    <Pencil className="h-3.5 w-3.5 mr-2" />
+                    Edit project
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(project.id)
+                        .then(() => toast.success("Project ID copied for MCP"))
+                        .catch(() => toast.error("Could not copy Project ID"));
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5 mr-2" />
+                    Copy Project ID
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      try {
+                        const filename = downloadProjectDocx({
+                          project,
+                          sections,
+                          tasks: scopedTasks,
+                          workflows: workflows || [],
+                        });
+                        toast.success(`Exported ${filename}`);
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : "Could not export .docx");
+                      }
+                    }}
+                  >
+                    <FileText className="h-3.5 w-3.5 mr-2" />
+                    Export Doc (.docx)
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  {project.status === "active" ? (
+                    <DropdownMenuItem
+                      onClick={async () => {
+                        try {
+                          await archive(project.id);
+                          toast.success("Project archived");
+                          navigate("/projects");
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Could not archive");
+                        }
+                      }}
+                    >
+                      <Archive className="h-3.5 w-3.5 mr-2" />
+                      Archive project
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem
+                      onClick={async () => {
+                        try {
+                          await restore?.(project.id);
+                          toast.success("Project restored");
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Could not restore");
+                        }
+                      }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 mr-2" />
+                      Restore project
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    className="text-destructive focus:text-destructive"
+                    data-testid="project-delete-permanently-item"
+                    onClick={() => setDeleteDialogOpen(true)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 mr-2" />
+                    Delete permanently
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </div>
@@ -759,6 +845,24 @@ export default function ProjectDetailPage() {
       />
       {editingTask && <EditTaskModal task={editingTask} onClose={() => setEditingTask(null)} />}
       <CreateProjectDialog open={editProjectOpen} onOpenChange={setEditProjectOpen} project={project} />
+      <DeleteProjectDialog
+        project={project}
+        taskCount={scopedTasks.length}
+        open={deleteDialogOpen}
+        onOpenChange={setDeleteDialogOpen}
+        onConfirm={async ({ deleteTasks }) => {
+          try {
+            if (!fixture) {
+              await remove?.(project.id, { deleteTasks });
+            }
+            toast.success("Project permanently deleted");
+            navigate("/projects");
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Could not delete project");
+            throw err;
+          }
+        }}
+      />
     </div>
   );
 }

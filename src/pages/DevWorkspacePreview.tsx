@@ -25,6 +25,9 @@ import { EmailIntegrationsHub } from "@/components/EmailIntegrationsHub";
 import { EmailReportPreview } from "@/components/EmailReportPreview";
 import { McpTokensPanel } from "@/components/McpTokensPanel";
 import { ProjectOverviewTab } from "@/components/ProjectOverviewTab";
+import { DirectorOverviewSection } from "@/components/DirectorOverviewSection";
+import { ProjectMcpPopover } from "@/components/ProjectMcpPopover";
+import { DeleteProjectDialog } from "@/components/DeleteProjectDialog";
 import { HulyIssueListView } from "@/components/HulyIssueListView";
 import { HulyIssueDetailPanel } from "@/components/HulyIssueDetailPanel";
 import { ProjectBoardView } from "@/components/ProjectBoardView";
@@ -48,6 +51,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   BarChart3,
   Bot,
+  Building2,
   CalendarClock,
   Clock,
   Compass,
@@ -60,6 +64,7 @@ import {
   Mail,
   Menu,
   Sparkles,
+  Trash2,
   Users,
 } from "lucide-react";
 import {
@@ -83,6 +88,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 type PreviewSurface =
+  | "director"
   | "projects"
   | "overview"
   | "issues"
@@ -93,11 +99,20 @@ type PreviewSurface =
   | "integrations"
   | "reports";
 
+const SEED_DEPARTMENTS = [
+  { id: "dept-ops", name: "Operations & Logistics", color: "#3364E2", head_id: "u-meera" },
+  { id: "dept-fin", name: "Finance & Accounts", color: "#05A05C", head_id: "u-arjun" },
+  { id: "dept-eng", name: "Product & Engineering", color: "#7C3AED", head_id: "u-pawan" },
+  { id: "dept-creative", name: "Creative Studio", color: "#FF9838", head_id: "u-riya" },
+  { id: "dept-hr", name: "People & HR", color: "#0D9488", head_id: "u-kavya" },
+];
+
 const SEED_PROFILES = [
-  { id: "u-pawan", name: "Pawan Shukla", email: "pawan@youthnic.shop", position: "Managing Director", role: "Managing Director", department: "Executive & Ops", mobile: "+91 98100 11223", score: 94, department_id: "dept-ops" },
-  { id: "u-meera", name: "Meera Nair", email: "meera.nair@youthnic.shop", position: "Operations Lead", role: "Dept Manager", department: "Operations", mobile: "+91 98201 44556", score: 89, department_id: "dept-ops" },
-  { id: "u-arjun", name: "Arjun Kulkarni", email: "arjun@youthnic.shop", position: "Finance Controller", role: "Employee", department: "Finance & Accounts", mobile: "+91 98302 77889", score: 84, department_id: "dept-fin" },
-  { id: "u-riya", name: "Riya Sharma", email: "riya.sharma@youthnic.shop", position: "Studio Manager", role: "Dept Manager", department: "Creative Studio", mobile: "+91 98403 33445", score: 91, department_id: "dept-creative" },
+  { id: "u-pawan", name: "Pawan Shukla", email: "pawan@youthnic.shop", position: "Managing Director", role: "Managing Director", department: "Product & Engineering", mobile: "+91 98100 11223", score: 94, performance_score: 94, department_id: "dept-eng" },
+  { id: "u-meera", name: "Meera Nair", email: "meera.nair@youthnic.shop", position: "Operations Lead", role: "Dept Manager", department: "Operations & Logistics", mobile: "+91 98201 44556", score: 89, performance_score: 89, department_id: "dept-ops" },
+  { id: "u-arjun", name: "Arjun Kulkarni", email: "arjun@youthnic.shop", position: "Finance Controller", role: "Dept Manager", department: "Finance & Accounts", mobile: "+91 98302 77889", score: 84, performance_score: 84, department_id: "dept-fin" },
+  { id: "u-riya", name: "Riya Sharma", email: "riya.sharma@youthnic.shop", position: "Studio Manager", role: "Dept Manager", department: "Creative Studio", mobile: "+91 98403 33445", score: 91, performance_score: 91, department_id: "dept-creative" },
+  { id: "u-kavya", name: "Kavya Menon", email: "kavya@youthnic.shop", position: "People & HR Lead", role: "HR", department: "People & HR", mobile: "+91 98504 55667", score: 92, performance_score: 92, department_id: "dept-hr" },
 ];
 
 function buildSeedWorkSlots(): WorkSlot[] {
@@ -539,6 +554,7 @@ function DevWorkspaceInner({
   const [rightInboxOpen, setRightInboxOpen] = useState<boolean>(surface === "board");
   const [seedWorkSlots] = useState<WorkSlot[]>(() => buildSeedWorkSlots());
   const [issuesPrioritySeed, setIssuesPrioritySeed] = useState<ProjectPriorityTier | "all">("all");
+  const [deleteProjectTarget, setDeleteProjectTarget] = useState<ProjectRow | null>(null);
   const columnRefs = useRef<Partial<Record<ProjectPipelineStatus, HTMLElement | null>>>({});
 
   const previewRightInboxItems = useMemo<RightInboxItem[]>(() => {
@@ -686,6 +702,7 @@ function DevWorkspaceInner({
   }, [inspectTask, tasks]);
 
   const navTabs: { id: PreviewSurface; label: string; icon: typeof Inbox }[] = [
+    { id: "director", label: "Director", icon: Building2 },
     { id: "projects", label: "Projects", icon: FolderKanban },
     { id: "overview", label: "Overview", icon: Compass },
     { id: "issues", label: "Issues", icon: ListTodo },
@@ -971,11 +988,35 @@ function DevWorkspaceInner({
                   <ProjectTierBadge tier={activeProject.priority_tier} />
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSurface("issues")}>
+                  <ProjectMcpPopover
+                    project={activeProject}
+                    sections={activeSections}
+                    tasks={activeProjectTasks}
+                    workflows={[
+                      {
+                        id: "wf-1",
+                        title: "Q1 Fulfillment Partner SLA Sign-Off",
+                        status: "active",
+                        priority: "urgent",
+                        current_stage_position: 2,
+                      },
+                    ]}
+                  />
+                  <Button size="sm" variant="outline" className="h-8 text-xs cursor-pointer" onClick={() => setSurface("issues")}>
                     Issues ({activeProjectTasks.length})
                   </Button>
-                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSurface("board")}>
+                  <Button size="sm" variant="outline" className="h-8 text-xs cursor-pointer" onClick={() => setSurface("board")}>
                     Board
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 px-2 text-xs text-destructive hover:text-destructive cursor-pointer"
+                    aria-label="Delete project permanently"
+                    data-testid="preview-delete-project-btn"
+                    onClick={() => setDeleteProjectTarget(activeProject)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </header>
@@ -1304,6 +1345,25 @@ function DevWorkspaceInner({
             </div>
           )}
 
+          {surface === "director" && (
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <div className="max-w-6xl mx-auto">
+                <DirectorOverviewSection
+                  departments={SEED_DEPARTMENTS}
+                  profiles={SEED_PROFILES}
+                  tasks={tasks}
+                  projects={projects}
+                  today={todayIST()}
+                  onOpenTask={setInspectTask}
+                  onOpenProject={(pid) => {
+                    setSelectedProjectId(pid);
+                    setSurface("overview");
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           {surface === "reports" && (
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl w-full mx-auto">
               <EmailReportPreview />
@@ -1358,11 +1418,39 @@ function DevWorkspaceInner({
         onConnectPreviewMailbox={emailInbox.connectPreviewMailbox}
         onAfterConnect={() => emailInbox.refresh()}
       />
+      <DeleteProjectDialog
+        project={deleteProjectTarget}
+        taskCount={
+          deleteProjectTarget
+            ? tasks.filter((t) => t.project_id === deleteProjectTarget.id).length
+            : 0
+        }
+        open={Boolean(deleteProjectTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteProjectTarget(null);
+        }}
+        onConfirm={async ({ deleteTasks }) => {
+          if (!deleteProjectTarget) return;
+          const targetId = deleteProjectTarget.id;
+          setSeedProjects((prev) => prev.filter((p) => p.id !== targetId));
+          if (deleteTasks) {
+            setSeedTasks((prev) => prev.filter((t) => t.project_id !== targetId));
+          } else {
+            setSeedTasks((prev) =>
+              prev.map((t) => (t.project_id === targetId ? { ...t, project_id: null } : t)),
+            );
+          }
+          toast.success(`${deleteProjectTarget.name} permanently deleted (preview)`);
+          setDeleteProjectTarget(null);
+          setSurface("projects");
+        }}
+      />
     </div>
   );
 }
 
 const VALID_SURFACES = new Set<PreviewSurface>([
+  "director",
   "projects",
   "overview",
   "issues",

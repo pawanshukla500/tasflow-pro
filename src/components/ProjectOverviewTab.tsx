@@ -5,11 +5,14 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Copy,
   GitBranch,
   Layers,
   Plus,
   Users,
 } from "lucide-react";
+import { toast } from "sonner";
+import { shortProjectId } from "@/lib/projectDocx";
 import { Button } from "@/components/ui/button";
 import {
   HulyPriorityIcon,
@@ -214,6 +217,24 @@ export function ProjectOverviewTab({
         <div className="huly-panel p-4 space-y-2.5 min-w-0">
           <p className="section-label">Project Properties</p>
           <dl className="grid grid-cols-[96px_1fr] gap-y-2 text-xs">
+            <dt className="text-muted-foreground">Project ID</dt>
+            <dd className="min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(project.id)
+                    .then(() => toast.success("Project ID copied for MCP"))
+                    .catch(() => toast.error("Could not copy Project ID"));
+                }}
+                title={project.id}
+                className="inline-flex items-center gap-1.5 font-mono text-[11px] text-foreground hover:text-primary transition-colors cursor-pointer max-w-full"
+              >
+                <span className="truncate">{shortProjectId(project.id)}</span>
+                <Copy className="h-3 w-3 shrink-0 text-muted-foreground" />
+              </button>
+            </dd>
+
             <dt className="text-muted-foreground">Status</dt>
             <dd className="font-medium text-foreground">{LIFECYCLE_META[lifecycle].label}</dd>
 
@@ -313,7 +334,7 @@ export function ProjectOverviewTab({
                     className="w-full flex items-center gap-3 px-4 py-2.5 text-left huly-list-row cursor-pointer"
                   >
                     <HulyStatusIcon status={task.status} />
-                    <span className="huly-mono-key w-[62px] shrink-0">
+                    <span className="huly-mono-key w-[84px] whitespace-nowrap shrink-0">
                       {formatIssueKey(identifier, task.id)}
                     </span>
                     <HulyPriorityIcon priority={task.priority} />
