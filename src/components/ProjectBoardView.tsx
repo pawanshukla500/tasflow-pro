@@ -514,6 +514,20 @@ export function ProjectBoardView({
     [activeTaskId, tasks],
   );
 
+  const tasksByColumn = useMemo(() => {
+    const map: Record<ProjectPipelineStatus, TaskRow[]> = {
+      todo: [],
+      in_progress: [],
+      pending_review: [],
+      done: [],
+      blocked: [],
+    };
+    for (const col of PROJECT_BOARD_COLUMNS) {
+      map[col.status] = tasks.filter((t) => taskMatchesStatus(t.status, col.status));
+    }
+    return map;
+  }, [tasks]);
+
   const handleDragStart = useCallback((event: DragStartEvent) => {
     setActiveTaskId(String(event.active.id));
   }, []);
@@ -582,33 +596,30 @@ export function ProjectBoardView({
       onDragCancel={handleDragCancel}
     >
       <div className="flex gap-3 overflow-x-auto overflow-y-hidden flex-1 min-h-0 pb-1">
-        {PROJECT_BOARD_COLUMNS.map((col, index) => {
-          const colTasks = tasks.filter((t) => taskMatchesStatus(t.status, col.status));
-          return (
-            <ProjectBoardColumn
-              key={col.status}
-              col={col}
-              nextCol={PROJECT_BOARD_COLUMNS[index + 1]}
-              colTasks={colTasks}
-              visibleLimit={limits[col.status]}
-              isFocused={focusStatus === col.status}
-              activeTask={activeTask}
-              canDropActive={activeTask ? canMoveToStatus(activeTask, col.status) : true}
-              projectIdentifier={projectIdentifier}
-              sectionTitles={sectionTitles}
-              today={today}
-              userId={user?.id}
-              isAdminOrMD={isAdminOrMD}
-              managedDepartments={managedList}
-              allowDragOverride={allowDragOverride}
-              columnRefs={columnRefs}
-              onFocusState={focusState}
-              onCreateInStatus={onCreateInStatus}
-              onOpenTask={onOpenTask}
-              onShowMore={handleShowMore}
-            />
-          );
-        })}
+        {PROJECT_BOARD_COLUMNS.map((col, index) => (
+          <ProjectBoardColumn
+            key={col.status}
+            col={col}
+            nextCol={PROJECT_BOARD_COLUMNS[index + 1]}
+            colTasks={tasksByColumn[col.status]}
+            visibleLimit={limits[col.status]}
+            isFocused={focusStatus === col.status}
+            activeTask={activeTask}
+            canDropActive={activeTask ? canMoveToStatus(activeTask, col.status) : true}
+            projectIdentifier={projectIdentifier}
+            sectionTitles={sectionTitles}
+            today={today}
+            userId={user?.id}
+            isAdminOrMD={isAdminOrMD}
+            managedDepartments={managedList}
+            allowDragOverride={allowDragOverride}
+            columnRefs={columnRefs}
+            onFocusState={focusState}
+            onCreateInStatus={onCreateInStatus}
+            onOpenTask={onOpenTask}
+            onShowMore={handleShowMore}
+          />
+        ))}
       </div>
 
       <DragOverlay dropAnimation={DROP_ANIMATION}>
