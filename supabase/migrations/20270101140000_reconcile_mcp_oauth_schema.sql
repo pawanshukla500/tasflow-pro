@@ -10,19 +10,20 @@ CREATE TABLE IF NOT EXISTS public.mcp_oauth_clients (
   provider_hint text NOT NULL DEFAULT 'custom',
   redirect_uris text[] NOT NULL DEFAULT '{}',
   grant_types text[] NOT NULL DEFAULT ARRAY['authorization_code', 'refresh_token'],
-  scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read',
+  scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read inbox:write workflows:read workflows:write',
   token_endpoint_auth_method text NOT NULL DEFAULT 'none',
   created_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 ALTER TABLE public.mcp_oauth_clients
+  ADD COLUMN IF NOT EXISTS client_id text,
   ADD COLUMN IF NOT EXISTS client_secret_hash text,
   ADD COLUMN IF NOT EXISTS client_name text NOT NULL DEFAULT 'MCP OAuth Client',
   ADD COLUMN IF NOT EXISTS provider_hint text NOT NULL DEFAULT 'custom',
   ADD COLUMN IF NOT EXISTS redirect_uris text[] NOT NULL DEFAULT '{}',
   ADD COLUMN IF NOT EXISTS grant_types text[] NOT NULL DEFAULT ARRAY['authorization_code', 'refresh_token'],
-  ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read',
+  ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read inbox:write workflows:read workflows:write',
   ADD COLUMN IF NOT EXISTS token_endpoint_auth_method text NOT NULL DEFAULT 'none',
   ADD COLUMN IF NOT EXISTS created_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
@@ -36,7 +37,7 @@ CREATE TABLE IF NOT EXISTS public.mcp_oauth_codes (
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   organization_id uuid REFERENCES public.organizations(id) ON DELETE CASCADE,
   redirect_uri text NOT NULL,
-  scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read',
+  scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read inbox:write workflows:read workflows:write',
   code_challenge text NOT NULL,
   code_challenge_method text NOT NULL DEFAULT 'S256',
   expires_at timestamptz NOT NULL,
@@ -52,7 +53,7 @@ ALTER TABLE public.mcp_oauth_codes
   ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES auth.users(id) ON DELETE CASCADE,
   ADD COLUMN IF NOT EXISTS organization_id uuid REFERENCES public.organizations(id) ON DELETE CASCADE,
   ADD COLUMN IF NOT EXISTS redirect_uri text,
-  ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read',
+  ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read inbox:write workflows:read workflows:write',
   ADD COLUMN IF NOT EXISTS code_challenge text,
   ADD COLUMN IF NOT EXISTS code_challenge_method text NOT NULL DEFAULT 'S256',
   ADD COLUMN IF NOT EXISTS expires_at timestamptz,
@@ -69,7 +70,7 @@ CREATE TABLE IF NOT EXISTS public.mcp_oauth_tokens (
   access_token_hash text NOT NULL UNIQUE,
   refresh_token_hash text UNIQUE,
   token_prefix text NOT NULL DEFAULT 'tfp_oauth_',
-  scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read',
+  scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read inbox:write workflows:read workflows:write',
   expires_at timestamptz NOT NULL,
   last_used_at timestamptz,
   revoked_at timestamptz,
@@ -77,6 +78,7 @@ CREATE TABLE IF NOT EXISTS public.mcp_oauth_tokens (
 );
 
 ALTER TABLE public.mcp_oauth_tokens
+  ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES auth.users(id) ON DELETE CASCADE,
   ADD COLUMN IF NOT EXISTS organization_id uuid REFERENCES public.organizations(id) ON DELETE CASCADE,
   ADD COLUMN IF NOT EXISTS client_id text,
   ADD COLUMN IF NOT EXISTS client_name text NOT NULL DEFAULT 'MCP OAuth Client',
@@ -84,7 +86,7 @@ ALTER TABLE public.mcp_oauth_tokens
   ADD COLUMN IF NOT EXISTS access_token_hash text,
   ADD COLUMN IF NOT EXISTS refresh_token_hash text,
   ADD COLUMN IF NOT EXISTS token_prefix text NOT NULL DEFAULT 'tfp_oauth_',
-  ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read',
+  ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'tasks:read tasks:write projects:read projects:write inbox:read inbox:write workflows:read workflows:write',
   ADD COLUMN IF NOT EXISTS expires_at timestamptz,
   ADD COLUMN IF NOT EXISTS last_used_at timestamptz,
   ADD COLUMN IF NOT EXISTS revoked_at timestamptz,

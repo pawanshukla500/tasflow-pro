@@ -205,15 +205,13 @@ Deno.serve(async (req) => {
     });
   }
 
-  // Streamable HTTP also defines GET (server->client SSE stream); authenticated GET returns 405 since we are stateless.
-  if (req.method === "GET") {
-    return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
-  }
-
   let ctx: ToolContext;
   try {
     const admin = adminClient();
     const pat = await validatePat(admin, rawToken);
+    if (req.method === "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
+    }
     const client = await getUserScopedClient(pat);
     ctx = {
       client,

@@ -181,13 +181,17 @@ async function verifyConfidentialClientIfRequired(
   clientId: string,
   clientSecret: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const { data: client } = await admin
+  const { data: client, error } = await admin
     .from("mcp_oauth_clients")
     .select("client_secret_hash")
     .eq("client_id", clientId)
     .maybeSingle();
 
-  const storedHash = client?.client_secret_hash ? String(client.client_secret_hash) : "";
+  if (error || !client) {
+    return { ok: false, error: "Invalid or unknown OAuth client." };
+  }
+
+  const storedHash = client.client_secret_hash ? String(client.client_secret_hash) : "";
   if (!storedHash) return { ok: true };
   if (!clientSecret) {
     return { ok: false, error: "client_secret is required for this OAuth client." };
@@ -319,9 +323,21 @@ Deno.serve(async (req) => {
     };
 
     let { error } = await admin.from("mcp_oauth_clients").insert(fullRow);
-    // Graceful fallback if token_endpoint_auth_method column isn't cached yet
-    if (error && /token_endpoint_auth_method|schema cache/i.test(error.message)) {
-      const { token_endpoint_auth_method: _omit, ...compatRow } = fullRow;
+    // Graceful fallback only for optional non-secret columns during transient schema cache lag;
+    // never silently drop client_secret_hash for a confidential client.
+    if (error && /token_endpoint_auth_method|client_secret_hash|schema cache/i.test(error.message)) {
+      if (rawClientSecret && /client_secret_hash/i.test(error.message)) {
+        return json({ error: "server_error", error_description: error.message }, 500);
+      }
+      const compatRow: Record<string, unknown> = {
+        client_id: clientId,
+        client_name: clientName,
+        provider_hint: providerHint,
+        redirect_uris: redirectUris,
+        grant_types: ["authorization_code", "refresh_token"],
+        scope: scopeCheck.scope,
+      };
+      if (clientSecretHash) compatRow.client_secret_hash = clientSecretHash;
       ({ error } = await admin.from("mcp_oauth_clients").insert(compatRow));
     }
     if (error) return json({ error: "server_error", error_description: error.message }, 500);
