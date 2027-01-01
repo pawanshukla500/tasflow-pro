@@ -38,14 +38,15 @@ jobs:
           set -euo pipefail
           KEY="${INTERNAL_CRON_KEY:-$SUPABASE_SERVICE_ROLE_KEY}"
           if [ -z "$KEY" ]; then
-            echo "::notice::INTERNAL_CRON_KEY / SUPABASE_SERVICE_ROLE_KEY not configured in GitHub Actions; pg_cron handles the 12:00 AM IST trigger directly in Supabase."
-            exit 0
+            echo "::error::Neither INTERNAL_CRON_KEY nor SUPABASE_SERVICE_ROLE_KEY is configured in GitHub Actions secrets; cannot trigger verified backup."
+            exit 1
           fi
           curl -fsS -X POST "${SUPABASE_URL}/functions/v1/run-daily-backup" \
             -H "Authorization: Bearer ${KEY}" \
             -H "x-internal-service-key: ${KEY}" \
             -H "Content-Type: application/json" \
-            -d '{"action":"backup","trigger_source":"github_actions_midnight_ist"}' | tee backup_result.json
+            -d '{"action":"backup","trigger_source":"github_actions_midnight_ist","skip_if_verified_today":true}' | tee backup_result.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('backup_result.json','utf8')); if(!r.ok){console.error('Backup failed:',r); process.exit(1);}"
 
       - name: Verify restore in isolated test store
         if: ${{ inputs.run_restore_drill != false }}
@@ -58,10 +59,12 @@ jobs:
           set -euo pipefail
           KEY="${INTERNAL_CRON_KEY:-$SUPABASE_SERVICE_ROLE_KEY}"
           if [ -z "$KEY" ]; then
-            exit 0
+            echo "::error::Missing backup credentials for restore verification."
+            exit 1
           fi
           curl -fsS -X POST "${SUPABASE_URL}/functions/v1/run-daily-backup" \
             -H "Authorization: Bearer ${KEY}" \
             -H "x-internal-service-key: ${KEY}" \
             -H "Content-Type: application/json" \
             -d '{"action":"verify_restore"}' | tee restore_result.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('restore_result.json','utf8')); if(!r.ok){console.error('Restore verification failed:',r); process.exit(1);}"

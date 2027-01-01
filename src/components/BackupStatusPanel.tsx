@@ -317,13 +317,20 @@ export function BackupStatusPanel({ previewData }: BackupStatusPanelProps) {
             Test-Environment Restore Drill: {lastRestoreReport.ok ? "PASSED" : "FAILED"}
           </p>
           <p className="text-[11px] text-muted-foreground">
-            Run <code className="font-mono">{lastRestoreReport.restored_run_id}</code> · SHA-256{" "}
-            {lastRestoreReport.sha256_verified ? "verified" : "mismatch"} · Referential integrity{" "}
-            {lastRestoreReport.referential_integrity_ok ? "OK" : "errors"} ·{" "}
+            Run <code className="font-mono">{lastRestoreReport.restored_run_id || "unknown"}</code> ·
+            SHA-256 {lastRestoreReport.sha256_verified ? "verified" : "mismatch"} · Referential
+            integrity {lastRestoreReport.referential_integrity_ok ? "OK" : "errors"} ·{" "}
             <strong className="text-foreground">
               {lastRestoreReport.task_to_pr_mappings_restored} task-to-PR mappings restored
             </strong>
           </p>
+          {lastRestoreReport.errors.length > 0 && (
+            <ul className="list-disc pl-4 text-[11px] text-destructive space-y-0.5">
+              {lastRestoreReport.errors.map((errText, idx) => (
+                <li key={idx}>{errText}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

@@ -295,7 +295,7 @@ Deno.serve(async (req) => {
         bucket: fb.bucket,
         object_path: targetPath,
         restore_report: restoreReport,
-      }, restoreReport.ok ? 200 : 500);
+      });
     } catch (err) {
       return json({ error: err instanceof Error ? err.message : String(err) }, 500);
     }
@@ -306,6 +306,40 @@ Deno.serve(async (req) => {
   const triggerSource = String(
     body.trigger_source || (isInternal ? "scheduled_midnight_ist" : "manual_admin"),
   );
+
+  // Expire any stale crashed backup run older than 20 minutes so the single-active guard never deadlocks.
+  const staleCutoff = new Date(Date.now() - 20 * 60_000).toISOString();
+  await admin
+    .from("backup_runs")
+    .update({
+      status: "failed",
+      finished_at: new Date().toISOString(),
+      error_message: "Marked failed after exceeding 20-minute execution timeout",
+    })
+    .in("status", ["running", "verifying"])
+    .lt("started_at", staleCutoff);
+
+  // If a secondary scheduled trigger fires after today's midnight IST backup is already verified, skip cleanly.
+  if (body.skip_if_verified_today === true) {
+    const { data: verifiedToday } = await admin
+      .from("backup_runs")
+      .select("id, verified_object_path, sha256_checksum")
+      .eq("ist_date", istDate)
+      .eq("status", "verified")
+      .order("finished_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (verifiedToday) {
+      return json({
+        ok: true,
+        skipped: true,
+        reason: "already_verified_today",
+        ist_date: istDate,
+        run_id: verifiedToday.id,
+        verified_object_path: verifiedToday.verified_object_path,
+      });
+    }
+  }
 
   const { data: runRow, error: insErr } = await admin
     .from("backup_runs")
@@ -318,6 +352,14 @@ Deno.serve(async (req) => {
     .select("id")
     .single();
   if (insErr || !runRow) {
+    if (insErr && /23505|idx_backup_runs_single_active|duplicate key/i.test(insErr.message)) {
+      return json({
+        ok: true,
+        skipped: true,
+        reason: "backup_already_in_progress",
+        ist_date: istDate,
+      });
+    }
     return json({ error: `Could not create backup_runs audit record: ${insErr?.message}` }, 500);
   }
   const runId = String(runRow.id);

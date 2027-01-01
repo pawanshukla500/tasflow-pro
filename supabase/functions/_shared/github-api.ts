@@ -301,7 +301,7 @@ export async function syncPullRequestToDb(
   const authorLogin = opts.pr.user?.login ?? null;
   const authorAvatar = opts.pr.user?.avatar_url ?? null;
 
-  const baseFields = {
+  const baseFields: Record<string, unknown> = {
     pr_title: String(opts.pr.title || `PR #${opts.pr.number}`),
     pr_url: String(opts.pr.html_url || `https://github.com/${canonicalRepoFullName}/pull/${opts.pr.number}`),
     pr_state: state,
@@ -309,13 +309,14 @@ export async function syncPullRequestToDb(
     base_branch: baseBranch,
     author_login: authorLogin,
     author_avatar_url: authorAvatar,
-    additions: typeof opts.pr.additions === "number" ? opts.pr.additions : null,
-    deletions: typeof opts.pr.deletions === "number" ? opts.pr.deletions : null,
-    changed_files: typeof opts.pr.changed_files === "number" ? opts.pr.changed_files : null,
     merged_at: opts.pr.merged_at ?? null,
     closed_at: opts.pr.closed_at ?? null,
     github_updated_at: opts.pr.updated_at ?? new Date().toISOString(),
   };
+  // Preserve previously stored single-PR diff statistics when GitHub's list endpoint omits them.
+  if (typeof opts.pr.additions === "number") baseFields.additions = opts.pr.additions;
+  if (typeof opts.pr.deletions === "number") baseFields.deletions = opts.pr.deletions;
+  if (typeof opts.pr.changed_files === "number") baseFields.changed_files = opts.pr.changed_files;
 
   // 1. Keep any existing links for this (organization, canonical repo_full_name, pr_number) in sync.
   // Exact `.eq` on canonical lowercase avoids SQL LIKE wildcard (`_` / `%`) overmatching.

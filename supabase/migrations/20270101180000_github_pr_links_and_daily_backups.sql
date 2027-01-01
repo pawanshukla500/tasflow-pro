@@ -199,6 +199,11 @@ CREATE INDEX IF NOT EXISTS idx_backup_runs_started
 CREATE INDEX IF NOT EXISTS idx_backup_runs_status
   ON public.backup_runs (status, started_at DESC);
 
+-- Prevent concurrent overlapping backups from racing or overwriting latest-verified.json out of order.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_backup_runs_single_active
+  ON public.backup_runs ((true))
+  WHERE status IN ('running', 'verifying');
+
 ALTER TABLE public.backup_runs ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Admins read backup runs" ON public.backup_runs;
