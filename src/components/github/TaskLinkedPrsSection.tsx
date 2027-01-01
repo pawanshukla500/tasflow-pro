@@ -175,6 +175,7 @@ function TaskLinkedPrsBody({
             value={prUrl}
             onChange={(e) => setPrUrl(e.target.value)}
             placeholder="https://github.com/owner/repo/pull/128"
+            aria-label="GitHub pull request URL"
             className="h-8 text-xs font-mono"
             disabled={linking}
             autoFocus
@@ -204,7 +205,7 @@ function TaskLinkedPrsBody({
             onClick={() => void handleCopyKey()}
           >
             {copiedKey ? (
-              <Check className="h-3 w-3 mr-1 text-emerald-500" />
+              <Check className="h-3 w-3 mr-1 text-success" />
             ) : (
               <Copy className="h-3 w-3 mr-1" />
             )}
@@ -257,9 +258,7 @@ function TaskLinkedPrsBody({
                         {pr.author_login && <span>@{pr.author_login}</span>}
                         {(pr.additions != null || pr.deletions != null) && (
                           <span className="font-mono text-[10.5px]">
-                            <span className="text-emerald-600 dark:text-emerald-400">
-                              +{pr.additions ?? 0}
-                            </span>{" "}
+                            <span className="text-success">+{pr.additions ?? 0}</span>{" "}
                             <span className="text-destructive">-{pr.deletions ?? 0}</span>
                           </span>
                         )}

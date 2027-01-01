@@ -29,9 +29,9 @@ Deno.serve(async (req) => {
 
   const repoObj = (payload.repository || {}) as Record<string, unknown>;
   const ownerObj = (repoObj.owner || {}) as Record<string, unknown>;
-  const repoOwner = String(ownerObj.login || "").trim();
-  const repoName = String(repoObj.name || "").trim();
-  const repoFullName = String(repoObj.full_name || (repoOwner && repoName ? `${repoOwner}/${repoName}` : "")).trim();
+  const repoOwner = String(ownerObj.login || "").trim().toLowerCase();
+  const repoName = String(repoObj.name || "").trim().toLowerCase();
+  const repoFullName = `${repoOwner}/${repoName}`;
 
   if (!repoOwner || !repoName) {
     return json({ error: "Missing repository metadata in webhook payload" }, 400);
@@ -41,8 +41,8 @@ Deno.serve(async (req) => {
   const { data: connectedRepos, error: repoErr } = await admin
     .from("project_github_repos")
     .select("*")
-    .ilike("repo_owner", repoOwner)
-    .ilike("repo_name", repoName)
+    .eq("repo_owner", repoOwner)
+    .eq("repo_name", repoName)
     .eq("sync_enabled", true);
 
   if (repoErr) return json({ error: repoErr.message }, 500);

@@ -100,17 +100,13 @@ export function TaskGitHubPrBadge({
           </div>
           <div className="flex items-center gap-1.5 text-[10px] font-mono-num shrink-0">
             {openCount > 0 && (
-              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                {openCount} open
-              </span>
+              <span className="text-success font-semibold">{openCount} open</span>
             )}
             {draftCount > 0 && (
               <span className="text-muted-foreground font-semibold">{draftCount} draft</span>
             )}
             {mergedCount > 0 && (
-              <span className="text-violet-600 dark:text-violet-400 font-semibold">
-                {mergedCount} merged
-              </span>
+              <span className="text-primary font-semibold">{mergedCount} merged</span>
             )}
             {closedCount > 0 && (
               <span className="text-destructive font-semibold">{closedCount} closed</span>

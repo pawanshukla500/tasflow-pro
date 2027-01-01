@@ -100,6 +100,20 @@ describe("GitHub PR TaskFlow ID matching & webhook verification", () => {
     expect(descMatches).toHaveLength(2);
     expect(descMatches.map((m) => m.taskId).sort()).toEqual([taskA.id, taskB.id].sort());
     expect(descMatches.every((m) => m.matchedBy === "description")).toBe(true);
+
+    // 4. First-task (preferred project) wins on any key collision
+    const collidingLaterTask = {
+      id: "99999999-2222-3333-4444-555555555555",
+      project_id: "proj-ops",
+      issue_number: 42,
+    };
+    const collisionMatches = matchPrToTasks(
+      { title: "Fix OPS-42 regression" },
+      [taskA, collidingLaterTask],
+      projectKeyById,
+    );
+    expect(collisionMatches).toHaveLength(1);
+    expect(collisionMatches[0].taskId).toBe(taskA.id);
   });
 
   it("extracts references in strict title -> branch -> description priority", () => {
@@ -225,6 +239,39 @@ describe("Daily Verified Backups (12:00 AM IST) & Test-Environment Restore", () 
     expect(restored.restored_postgres_tables.projects).toBe(1);
     expect(restored.restored_postgres_tables.tasks).toBe(1);
     expect(restored.restored_firestore_collections.task_github_prs).toBe(2);
+
+    // Without expected SHA-256, restore must NOT falsely claim sha256_verified: true
+    const restoredNoSha = await restoreIntoTestStore(compressed);
+    expect(restoredNoSha.sha256_verified).toBe(false);
+
+    // Archive containing orphan PR links MUST fail verification (never promoted)
+    const orphanArchive = buildBackupArchive({
+      runId: "run-orphan",
+      istDate: "2027-01-01",
+      triggerSource: "test",
+      firebaseProjectId: "taskflow-pro-by-vb-exports",
+      storageBucket: "taskflow-pro-by-vb-exports.firebasestorage.app",
+      postgresTables: {
+        ...postgresTables,
+        task_github_prs: [
+          {
+            id: "l-orphan",
+            project_id: "p-1",
+            task_id: "missing-task-id",
+            repo_full_name: "pawanshukla500/tasflow-pro",
+            pr_number: 999,
+            pr_state: "open",
+          },
+        ],
+      },
+      firestoreStatus: "exported",
+      firestoreCollections: {},
+    });
+    const orphanPack = await serializeAndCompressBackup(orphanArchive);
+    const orphanVerify = await verifyCompressedBackupArchive(orphanPack.compressed, orphanPack.sha256);
+    expect(orphanVerify.ok).toBe(false);
+    expect(orphanVerify.orphanPrLinks).toBe(1);
+    expect(orphanVerify.errors.some((e) => /orphan task_github_prs/i.test(e))).toBe(true);
   });
 
   it("wires 12:00 AM IST cron, private bucket security, webhook proxy, and deploy scripts", () => {

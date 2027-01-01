@@ -14,10 +14,9 @@ export const PR_STATE_META: Record<
 > = {
   open: {
     label: "Open",
-    iconClass: "text-emerald-600 dark:text-emerald-400",
-    badgeClass:
-      "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
-    dotClass: "bg-emerald-500",
+    iconClass: "text-success",
+    badgeClass: "border-success/35 bg-success/12 text-success",
+    dotClass: "bg-success",
   },
   draft: {
     label: "Draft",
@@ -27,10 +26,9 @@ export const PR_STATE_META: Record<
   },
   merged: {
     label: "Merged",
-    iconClass: "text-violet-600 dark:text-violet-400",
-    badgeClass:
-      "border-violet-500/35 bg-violet-500/12 text-violet-700 dark:text-violet-300",
-    dotClass: "bg-violet-500",
+    iconClass: "text-primary",
+    badgeClass: "border-primary/35 bg-primary/12 text-primary",
+    dotClass: "bg-primary",
   },
   closed: {
     label: "Closed",

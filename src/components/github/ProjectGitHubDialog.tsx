@@ -239,11 +239,11 @@ export function ProjectGitHubDialog({
         <div className="space-y-5 pt-1">
           {/* Live PR Summary Strip */}
           {prStats && prStats.total > 0 && (
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
-                { label: "Open PRs", value: prStats.open, cls: "text-emerald-600 dark:text-emerald-400" },
+                { label: "Open PRs", value: prStats.open, cls: "text-success" },
                 { label: "Draft PRs", value: prStats.draft, cls: "text-muted-foreground" },
-                { label: "Merged PRs", value: prStats.merged, cls: "text-violet-600 dark:text-violet-400" },
+                { label: "Merged PRs", value: prStats.merged, cls: "text-primary" },
                 { label: "Closed PRs", value: prStats.closed, cls: "text-destructive" },
               ].map((stat) => (
                 <div
@@ -306,7 +306,7 @@ export function ProjectGitHubDialog({
                           <ExternalLink className="h-3 w-3" />
                         </a>
                         {repo.webhook_id ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-success/35 bg-success/10 px-2 py-0.5 text-[10px] font-medium text-success">
                             <ShieldCheck className="h-2.5 w-2.5" />
                             Live webhook
                           </span>
@@ -423,11 +423,12 @@ export function ProjectGitHubDialog({
                     type="button"
                     variant="outline"
                     size="sm"
+                    aria-label="Copy webhook URL"
                     className="h-7 px-2 text-[11px] shrink-0"
                     onClick={() => void handleCopy("Webhook URL", revealedWebhook.webhookUrl)}
                   >
                     {copiedField === "Webhook URL" ? (
-                      <Check className="h-3 w-3 text-emerald-500" />
+                      <Check className="h-3 w-3 text-success" />
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
@@ -441,11 +442,12 @@ export function ProjectGitHubDialog({
                     type="button"
                     variant="outline"
                     size="sm"
+                    aria-label="Copy webhook secret"
                     className="h-7 px-2 text-[11px] shrink-0"
                     onClick={() => void handleCopy("Webhook Secret", revealedWebhook.webhookSecret)}
                   >
                     {copiedField === "Webhook Secret" ? (
-                      <Check className="h-3 w-3 text-emerald-500" />
+                      <Check className="h-3 w-3 text-success" />
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
@@ -557,11 +559,16 @@ export function ProjectGitHubDialog({
 
               {showTokenForm && (
                 <form onSubmit={(e) => void handleConnectAccount(e)} className="flex items-center gap-2">
+                  <Label htmlFor="github-pat-input" className="sr-only">
+                    GitHub Personal Access Token
+                  </Label>
                   <Input
+                    id="github-pat-input"
                     type="password"
                     value={patInput}
                     onChange={(e) => setPatInput(e.target.value)}
                     placeholder="ghp_... or github_pat_... (repo + pull_requests read)"
+                    aria-label="GitHub Personal Access Token"
                     className="h-8 text-xs font-mono"
                     disabled={connectingAccount}
                     autoComplete="off"

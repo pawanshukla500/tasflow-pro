@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS public.github_account_connections (
   scopes text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (organization_id, github_login)
+  CHECK (github_login = lower(github_login)),
+  UNIQUE NULLS NOT DISTINCT (organization_id, github_login)
 );
 
 CREATE INDEX IF NOT EXISTS idx_github_account_connections_org
@@ -54,6 +55,7 @@ CREATE TABLE IF NOT EXISTS public.project_github_repos (
   created_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (repo_owner = lower(repo_owner) AND repo_name = lower(repo_name)),
   UNIQUE (project_id, repo_owner, repo_name)
 );
 
@@ -131,6 +133,7 @@ CREATE TABLE IF NOT EXISTS public.task_github_prs (
   github_updated_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (repo_full_name = lower(repo_full_name)),
   UNIQUE (task_id, repo_full_name, pr_number)
 );
 

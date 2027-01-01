@@ -1258,6 +1258,7 @@ function DevWorkspaceInner({
                             <ProjectGitHubSummaryPill
                               repos={seedReposByProjectId.get(p.id) || []}
                               prStats={seedPrStatsByProjectId.get(p.id)}
+                              className="hidden sm:inline-flex"
                             />
                             <ProjectLifecycleBadge status={p.lifecycle_status} />
                             <ProjectTierBadge tier={p.priority_tier} />

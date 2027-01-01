@@ -119,9 +119,12 @@ export function ProjectGitHubSummaryPill({
       : "No linked PRs yet",
   ].filter(Boolean);
 
+  const summaryLabel = titleParts.join(" · ");
+
   return (
     <span
-      title={titleParts.join(" · ")}
+      title={summaryLabel}
+      aria-label={summaryLabel}
       data-testid="project-github-summary"
       className={cn(
         "inline-flex items-center gap-1.5 rounded-md border border-border/75 bg-background/80 px-2 py-0.5 text-[11px] text-foreground/90 shrink-0",
@@ -133,20 +136,17 @@ export function ProjectGitHubSummaryPill({
       {prStats && prStats.total > 0 && (
         <span className="inline-flex items-center gap-1.5 border-l border-border/70 pl-1.5 text-[10px] font-mono-num">
           {openCount > 0 && (
-            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-              {openCount} open
-            </span>
+            <span className="text-success font-semibold">{openCount} open</span>
           )}
           {mergedCount > 0 && (
-            <span className="text-violet-600 dark:text-violet-400 font-semibold">
-              {mergedCount} merged
-            </span>
+            <span className="text-primary font-semibold">{mergedCount} merged</span>
           )}
           {openCount === 0 && mergedCount === 0 && closedCount > 0 && (
             <span className="text-destructive font-semibold">{closedCount} closed</span>
           )}
         </span>
       )}
+      <span className="sr-only">{summaryLabel}</span>
     </span>
   );
 }

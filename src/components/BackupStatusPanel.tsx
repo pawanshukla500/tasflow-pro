@@ -252,10 +252,10 @@ export function BackupStatusPanel({ previewData }: BackupStatusPanelProps) {
 
       {/* Latest Verified Backup Summary */}
       {latest && (
-        <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/[0.06] p-4 space-y-3">
+        <div className="rounded-lg border border-success/35 bg-success/[0.06] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <CheckCircle2 className="h-4 w-4 text-success" />
               <span className="text-xs font-semibold text-foreground">
                 Latest Verified Backup ({latest.ist_date} IST)
               </span>
@@ -288,7 +288,7 @@ export function BackupStatusPanel({ previewData }: BackupStatusPanelProps) {
             </div>
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-2 text-[11px] text-muted-foreground border-t border-emerald-500/20 pt-2.5">
+          <div className="grid sm:grid-cols-2 gap-2 text-[11px] text-muted-foreground border-t border-success/20 pt-2.5">
             <div className="truncate">
               Object: <code className="font-mono text-foreground">{latest.object_path}</code>
             </div>
@@ -361,7 +361,7 @@ export function BackupStatusPanel({ previewData }: BackupStatusPanelProps) {
                         className={cn(
                           "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold",
                           run.status === "verified"
-                            ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                            ? "border-success/35 bg-success/12 text-success"
                             : run.status === "failed"
                               ? "border-destructive/35 bg-destructive/10 text-destructive"
                               : "border-border bg-muted text-muted-foreground",
@@ -387,7 +387,7 @@ export function BackupStatusPanel({ previewData }: BackupStatusPanelProps) {
                     </td>
                     <td className="px-3 py-2 text-[11px] text-muted-foreground whitespace-nowrap">
                       {run.restore_verified_at ? (
-                        <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                        <span className="text-success font-medium">
                           Restored OK ({formatIst(run.restore_verified_at)})
                         </span>
                       ) : run.error_message ? (

@@ -39,6 +39,10 @@ Deno.serve(async (req) => {
         .eq("id", authed.user.id)
         .maybeSingle();
       callerOrgId = (profile?.organization_id as string | null) ?? null;
+      // Fail-closed: non-internal callers MUST belong to an organization so cross-tenant sync is impossible.
+      if (!callerOrgId) {
+        return json({ error: "Organization membership required to synchronize GitHub PRs" }, 403);
+      }
     }
 
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -49,7 +53,7 @@ Deno.serve(async (req) => {
     // 1. Refresh status of manually / previously linked PRs for a single task when task_id is specified.
     if (taskId) {
       let q = admin.from("task_github_prs").select("*").eq("task_id", taskId);
-      if (!isInternal && callerOrgId) q = q.eq("organization_id", callerOrgId);
+      if (!isInternal) q = q.eq("organization_id", callerOrgId as string);
       const { data: links, error } = await q;
       if (error) throw new Error(error.message);
 
@@ -87,7 +91,7 @@ Deno.serve(async (req) => {
       .eq("sync_enabled", true);
     if (repoId) repoQuery = repoQuery.eq("id", repoId);
     if (projectId) repoQuery = repoQuery.eq("project_id", projectId);
-    if (!isInternal && callerOrgId) repoQuery = repoQuery.eq("organization_id", callerOrgId);
+    if (!isInternal) repoQuery = repoQuery.eq("organization_id", callerOrgId as string);
 
     const { data: repos, error: repoErr } = await repoQuery;
     if (repoErr) throw new Error(repoErr.message);
@@ -176,7 +180,7 @@ Deno.serve(async (req) => {
         const fb = await loadFirebaseAdminContext();
         let prQ = admin.from("task_github_prs").select("*").order("updated_at", { ascending: false }).limit(500);
         if (projectId) prQ = prQ.eq("project_id", projectId);
-        if (!isInternal && callerOrgId) prQ = prQ.eq("organization_id", callerOrgId);
+        if (!isInternal) prQ = prQ.eq("organization_id", callerOrgId as string);
         const { data: prRows } = await prQ;
         const mirrorRes = await mirrorCollectionToFirestore(
           fb.accessToken,

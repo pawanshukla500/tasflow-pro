@@ -403,11 +403,11 @@ export default function ProjectDetailPage() {
                     : "GitHub"}
                 </span>
                 {prStatsByProjectId.get(project.id)?.open ? (
-                  <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-mono-num font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span className="rounded-full bg-success/15 px-1.5 py-0.5 text-[10px] font-mono-num font-semibold text-success">
                     {prStatsByProjectId.get(project.id)?.open} open
                   </span>
                 ) : prStatsByProjectId.get(project.id)?.merged ? (
-                  <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-mono-num font-semibold text-violet-700 dark:text-violet-300">
+                  <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-mono-num font-semibold text-primary">
                     {prStatsByProjectId.get(project.id)?.merged} merged
                   </span>
                 ) : null}

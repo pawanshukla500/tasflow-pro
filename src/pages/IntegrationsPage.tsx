@@ -176,6 +176,7 @@ export default function IntegrationsPage() {
           <div className="inline-flex items-center rounded-md border border-border bg-background/60 p-0.5 overflow-x-auto">
             <button
               type="button"
+              aria-pressed={section === "mcp"}
               onClick={() => setSection("mcp")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",
@@ -189,6 +190,7 @@ export default function IntegrationsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={section === "github"}
               onClick={() => setSection("github")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",
@@ -202,6 +204,7 @@ export default function IntegrationsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={section === "backups"}
               onClick={() => setSection("backups")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",
@@ -215,6 +218,7 @@ export default function IntegrationsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={section === "email"}
               onClick={() => setSection("email")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",
@@ -228,6 +232,7 @@ export default function IntegrationsPage() {
             </button>
             <button
               type="button"
+              aria-pressed={section === "reports"}
               onClick={() => setSection("reports")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap",

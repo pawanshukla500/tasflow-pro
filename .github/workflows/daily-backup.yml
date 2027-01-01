@@ -29,11 +29,13 @@ jobs:
           node-version: "20"
 
       - name: Trigger verified backup to private Firebase Storage bucket
+        shell: bash
         env:
           SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://nekdjoquirhecmejuoba.supabase.co' }}
           INTERNAL_CRON_KEY: ${{ secrets.INTERNAL_CRON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
+          set -euo pipefail
           KEY="${INTERNAL_CRON_KEY:-$SUPABASE_SERVICE_ROLE_KEY}"
           if [ -z "$KEY" ]; then
             echo "::notice::INTERNAL_CRON_KEY / SUPABASE_SERVICE_ROLE_KEY not configured in GitHub Actions; pg_cron handles the 12:00 AM IST trigger directly in Supabase."
@@ -47,11 +49,13 @@ jobs:
 
       - name: Verify restore in isolated test store
         if: ${{ inputs.run_restore_drill != false }}
+        shell: bash
         env:
           SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://nekdjoquirhecmejuoba.supabase.co' }}
           INTERNAL_CRON_KEY: ${{ secrets.INTERNAL_CRON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
+          set -euo pipefail
           KEY="${INTERNAL_CRON_KEY:-$SUPABASE_SERVICE_ROLE_KEY}"
           if [ -z "$KEY" ]; then
             exit 0

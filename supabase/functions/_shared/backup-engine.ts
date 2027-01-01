@@ -277,6 +277,13 @@ export async function verifyCompressedBackupArchive(
   const orphanPrLinks = prRows.filter((pr) => !taskIds.has(String(pr.task_id))).length;
   const orphanRepoLinks = repoRows.filter((r) => !projectIds.has(String(r.project_id))).length;
 
+  if (orphanPrLinks > 0) {
+    errors.push(`Found ${orphanPrLinks} orphan task_github_prs link(s) referencing missing tasks`);
+  }
+  if (orphanRepoLinks > 0) {
+    errors.push(`Found ${orphanRepoLinks} orphan project_github_repos row(s) referencing missing projects`);
+  }
+
   return {
     ok: errors.length === 0,
     sha256: actualSha256,
@@ -370,7 +377,7 @@ export async function restoreIntoTestStore(
     ok: errors.length === 0,
     restored_run_id: archive.run_id,
     ist_date: archive.ist_date,
-    sha256_verified: true,
+    sha256_verified: Boolean(expectedSha256),
     restored_postgres_tables: restoredPostgresCounts,
     restored_firestore_collections: restoredFirestoreCounts,
     task_to_pr_mappings_restored: restoredPostgresCounts.task_github_prs || 0,

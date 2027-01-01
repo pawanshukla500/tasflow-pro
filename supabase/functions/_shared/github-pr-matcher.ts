@@ -172,10 +172,16 @@ export function matchPrToTasks(
 
     const projKey = task.project_id ? projectKeyById.get(task.project_id) : null;
     if (projKey) {
-      // Index both hash-derived key and explicit issue_number key if present.
-      byIssueKey.set(formatTaskIssueKey(projKey, task.id, null), task);
+      // Index both hash-derived key and explicit issue_number key without overwriting earlier preferred-project tasks.
+      const derivedKey = formatTaskIssueKey(projKey, task.id, null);
+      if (!byIssueKey.has(derivedKey)) {
+        byIssueKey.set(derivedKey, task);
+      }
       if (typeof task.issue_number === "number" && task.issue_number > 0) {
-        byIssueKey.set(formatTaskIssueKey(projKey, task.id, task.issue_number), task);
+        const explicitKey = formatTaskIssueKey(projKey, task.id, task.issue_number);
+        if (!byIssueKey.has(explicitKey)) {
+          byIssueKey.set(explicitKey, task);
+        }
       }
     }
     // Always index workspace default TSK-<hash> key as fallback.

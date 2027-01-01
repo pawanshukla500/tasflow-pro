@@ -76,7 +76,7 @@ Deno.serve(async (req) => {
           {
             organization_id: orgId,
             user_id: user.id,
-            github_login: ghUser.login,
+            github_login: ghUser.login.trim().toLowerCase(),
             github_name: ghUser.name,
             avatar_url: ghUser.avatar_url,
             access_token_encrypted: encrypted,
@@ -181,19 +181,28 @@ Deno.serve(async (req) => {
       const parsed = parseGitHubRepoInput(repoInput);
       const token = await resolveRepoToken(admin, project.organization_id ?? orgId, accountId);
       const ghRepo = await fetchGitHubRepo(parsed.owner, parsed.repo, token);
-      const webhookSecret = randomSecretHex(24);
+      const canonicalOwner = ghRepo.owner.trim().toLowerCase();
+      const canonicalName = ghRepo.name.trim().toLowerCase();
+      const canonicalFullName = `${canonicalOwner}/${canonicalName}`;
 
-      let webhookId: number | null = null;
-      if (token && body.auto_register_webhook !== false) {
-        webhookId = await createGitHubRepoWebhook(
-          ghRepo.owner,
-          ghRepo.name,
-          WEBHOOK_URL,
-          webhookSecret,
-          token,
-        );
-      }
+      // Preserve existing webhook secret & webhook ID on reconnect so active GitHub hooks never break.
+      const { data: existingRepoRow } = await admin
+        .from("project_github_repos")
+        .select("id, webhook_secret, webhook_id")
+        .eq("project_id", projectId)
+        .eq("repo_owner", canonicalOwner)
+        .eq("repo_name", canonicalName)
+        .maybeSingle();
 
+      const webhookSecret =
+        existingRepoRow?.webhook_secret
+          ? String(existingRepoRow.webhook_secret)
+          : randomSecretHex(24);
+      let webhookId: number | null =
+        typeof existingRepoRow?.webhook_id === "number" ? existingRepoRow.webhook_id : null;
+
+      // Persist row + webhook_secret BEFORE registering the GitHub webhook so immediate `ping`
+      // deliveries from GitHub always find the row and pass HMAC-SHA256 verification.
       const { data: savedRepo, error: saveErr } = await admin
         .from("project_github_repos")
         .upsert(
@@ -201,8 +210,8 @@ Deno.serve(async (req) => {
             organization_id: project.organization_id ?? orgId,
             project_id: projectId,
             github_account_id: accountId,
-            repo_owner: ghRepo.owner,
-            repo_name: ghRepo.name,
+            repo_owner: canonicalOwner,
+            repo_name: canonicalName,
             default_branch: ghRepo.default_branch,
             webhook_secret: webhookSecret,
             webhook_id: webhookId,
@@ -214,6 +223,27 @@ Deno.serve(async (req) => {
         .select(SAFE_REPO_COLUMNS)
         .single();
       if (saveErr) throw new Error(saveErr.message);
+
+      let finalRepo = savedRepo;
+      if (token && body.auto_register_webhook !== false && webhookId === null) {
+        const createdHookId = await createGitHubRepoWebhook(
+          ghRepo.owner,
+          ghRepo.name,
+          WEBHOOK_URL,
+          webhookSecret,
+          token,
+        );
+        if (createdHookId !== null) {
+          webhookId = createdHookId;
+          const { data: updatedRepo } = await admin
+            .from("project_github_repos")
+            .update({ webhook_id: webhookId })
+            .eq("id", savedRepo.id)
+            .select(SAFE_REPO_COLUMNS)
+            .maybeSingle();
+          if (updatedRepo) finalRepo = updatedRepo;
+        }
+      }
 
       // Immediately backfill existing PRs from GitHub and link matching TaskFlow tasks
       let syncedPrs = 0;
@@ -230,8 +260,8 @@ Deno.serve(async (req) => {
           const res = await syncPullRequestToDb(admin, {
             organizationId: project.organization_id ?? orgId,
             projectId,
-            repoId: savedRepo.id,
-            repoFullName: ghRepo.full_name,
+            repoId: finalRepo.id,
+            repoFullName: canonicalFullName,
             pr,
             tasks,
             projectKeyById,
@@ -245,7 +275,7 @@ Deno.serve(async (req) => {
             last_sync_status: "ok",
             last_sync_error: null,
           })
-          .eq("id", savedRepo.id);
+          .eq("id", finalRepo.id);
       } catch (syncErr) {
         await admin
           .from("project_github_repos")
@@ -254,12 +284,12 @@ Deno.serve(async (req) => {
             last_sync_status: "error",
             last_sync_error: syncErr instanceof Error ? syncErr.message : String(syncErr),
           })
-          .eq("id", savedRepo.id);
+          .eq("id", finalRepo.id);
       }
 
       return json({
         ok: true,
-        repo: savedRepo,
+        repo: finalRepo,
         webhook_url: WEBHOOK_URL,
         webhook_secret: webhookSecret,
         webhook_registered: webhookId !== null,
@@ -317,15 +347,29 @@ Deno.serve(async (req) => {
 
       const { data: task, error: taskErr } = await admin
         .from("tasks")
-        .select("id, project_id, organization_id")
+        .select("id, project_id, organization_id, created_by")
         .eq("id", taskId)
         .maybeSingle();
       if (taskErr || !task) return json({ error: "Task not found" }, 404);
-      if (orgId && task.organization_id && task.organization_id !== orgId) {
+      if (orgId ? task.organization_id !== orgId : task.organization_id !== null) {
         return json({ error: "Task is not in your organization" }, 403);
+      }
+      if (!isManagerOrAbove && task.created_by !== user.id) {
+        const { data: assigneeRow } = await admin
+          .from("task_assignees")
+          .select("task_id")
+          .eq("task_id", task.id)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (!assigneeRow) {
+          return json({ error: "Only a task assignee, creator, Manager, or Admin can link PRs to this task" }, 403);
+        }
       }
 
       const parsed = parseGitHubPrUrl(prUrl);
+      const canonicalOwner = parsed.owner.trim().toLowerCase();
+      const canonicalRepo = parsed.repo.trim().toLowerCase();
+      const canonicalFullName = `${canonicalOwner}/${canonicalRepo}`;
       const targetOrgId = task.organization_id ?? orgId;
       const token = await resolveRepoToken(admin, targetOrgId, null);
       const pr = await fetchGitHubPullRequest(parsed.owner, parsed.repo, parsed.prNumber, token);
@@ -334,8 +378,8 @@ Deno.serve(async (req) => {
       let matchedRepoQ = admin
         .from("project_github_repos")
         .select("id")
-        .ilike("repo_owner", parsed.owner)
-        .ilike("repo_name", parsed.repo);
+        .eq("repo_owner", canonicalOwner)
+        .eq("repo_name", canonicalRepo);
       if (targetOrgId) matchedRepoQ = matchedRepoQ.eq("organization_id", targetOrgId);
       const { data: matchedRepo } = await matchedRepoQ.maybeSingle();
 
@@ -347,7 +391,7 @@ Deno.serve(async (req) => {
             project_id: task.project_id ?? null,
             task_id: task.id,
             repo_id: matchedRepo?.id ?? null,
-            repo_full_name: parsed.fullName,
+            repo_full_name: canonicalFullName,
             pr_number: pr.number,
             pr_title: String(pr.title || `PR #${pr.number}`),
             pr_url: String(pr.html_url || prUrl),
@@ -379,12 +423,29 @@ Deno.serve(async (req) => {
       if (!linkId) return json({ error: "link_id is required" }, 400);
       const { data: existingLink } = await admin
         .from("task_github_prs")
-        .select("id, organization_id")
+        .select("id, organization_id, task_id")
         .eq("id", linkId)
         .maybeSingle();
       if (!existingLink) return json({ error: "PR link not found" }, 404);
-      if (orgId && existingLink.organization_id && existingLink.organization_id !== orgId) {
+      if (orgId ? existingLink.organization_id !== orgId : existingLink.organization_id !== null) {
         return json({ error: "PR link is not in your organization" }, 403);
+      }
+      if (!isManagerOrAbove) {
+        const [{ data: taskRow }, { data: assigneeRow }] = await Promise.all([
+          admin.from("tasks").select("created_by").eq("id", existingLink.task_id).maybeSingle(),
+          admin
+            .from("task_assignees")
+            .select("task_id")
+            .eq("task_id", existingLink.task_id)
+            .eq("user_id", user.id)
+            .maybeSingle(),
+        ]);
+        if (taskRow?.created_by !== user.id && !assigneeRow) {
+          return json(
+            { error: "Only a task assignee, creator, Manager, or Admin can unlink this PR" },
+            403,
+          );
+        }
       }
       const { error } = await admin.from("task_github_prs").delete().eq("id", linkId);
       if (error) throw new Error(error.message);

@@ -39,6 +39,30 @@ import {
 
 const LATEST_POINTER_PATH = "private-backups/latest-verified.json";
 
+const REQUIRED_BACKUP_TABLES = new Set([
+  "organizations",
+  "profiles",
+  "projects",
+  "tasks",
+  "project_github_repos",
+  "task_github_prs",
+]);
+
+const FIRESTORE_EXCLUDED_FIELDS = new Set([
+  "webhook_secret",
+  "access_token_encrypted",
+  "refresh_token_encrypted",
+]);
+
+function sanitizeRowForFirestore(row: Record<string, unknown> & { id: string }): Record<string, unknown> & { id: string } {
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (FIRESTORE_EXCLUDED_FIELDS.has(k)) continue;
+    clean[k] = v;
+  }
+  return clean as Record<string, unknown> & { id: string };
+}
+
 async function exportAllRows(
   admin: SupabaseClient,
   table: string,
@@ -48,7 +72,8 @@ async function exportAllRows(
   for (let offset = 0; ; offset += PAGE) {
     const { data, error } = await admin.from(table).select("*").range(offset, offset + PAGE - 1);
     if (error) {
-      if (/does not exist|42P01|PGRST205|schema cache/i.test(error.message)) {
+      // Never silently drop missing/inaccessible REQUIRED tables (including tasks & task-to-PR links).
+      if (!REQUIRED_BACKUP_TABLES.has(table) && /does not exist|42P01|PGRST205|schema cache/i.test(error.message)) {
         return [];
       }
       throw new Error(`Export failed for table "${table}": ${error.message}`);
@@ -221,10 +246,43 @@ Deno.serve(async (req) => {
       }
 
       const bytes = await downloadPrivateObject(fb.accessToken, fb.bucket, targetPath);
-      const expectedSha =
-        requestedPath && manifest?.object_path !== requestedPath
-          ? undefined
-          : manifest?.sha256_checksum;
+      let expectedSha: string | undefined =
+        !requestedPath || manifest?.object_path === requestedPath
+          ? manifest?.sha256_checksum
+          : undefined;
+
+      // For historical/custom backup object paths, require a trusted SHA-256 from its sibling manifest or backup_runs.
+      if (!expectedSha && requestedPath) {
+        const siblingManifestPath = requestedPath.replace(/\/backup\.json\.gz$/, "/manifest.json");
+        if (siblingManifestPath !== requestedPath) {
+          const siblingManifest = await readPrivateJsonObject<BackupManifest>(
+            fb.accessToken,
+            fb.bucket,
+            siblingManifestPath,
+          );
+          if (siblingManifest?.object_path === requestedPath && siblingManifest.sha256_checksum) {
+            expectedSha = siblingManifest.sha256_checksum;
+          }
+        }
+        if (!expectedSha) {
+          const { data: runLookup } = await admin
+            .from("backup_runs")
+            .select("sha256_checksum")
+            .eq("verified_object_path", requestedPath)
+            .eq("status", "verified")
+            .maybeSingle();
+          if (runLookup?.sha256_checksum) {
+            expectedSha = String(runLookup.sha256_checksum);
+          }
+        }
+        if (!expectedSha) {
+          return json(
+            { error: "Cannot verify custom backup object_path without a trusted SHA-256 manifest" },
+            400,
+          );
+        }
+      }
+
       const restoreReport = await restoreIntoTestStore(bytes, expectedSha);
 
       if (restoreReport.ok && restoreReport.restored_run_id) {
@@ -291,11 +349,11 @@ Deno.serve(async (req) => {
     }
 
     // 2. Mirror core application data (projects, tasks, repo links, task-to-PR mappings) to
-    //    Firebase Firestore and export the complete Firebase Firestore database.
+    //    Firebase Firestore (strictly stripping secrets like webhook_secret) and export Firestore.
     for (const col of FIRESTORE_MIRROR_COLLECTIONS) {
-      const rows = (postgresTables[col] || []).filter(
-        (r): r is Record<string, unknown> & { id: string } => typeof r.id === "string",
-      );
+      const rows = (postgresTables[col] || [])
+        .filter((r): r is Record<string, unknown> & { id: string } => typeof r.id === "string")
+        .map(sanitizeRowForFirestore);
       const mirrorRes = await mirrorCollectionToFirestore(accessToken, projectId, col, rows);
       if (mirrorRes.status === "not_provisioned") break;
     }

@@ -285,6 +285,7 @@ export async function syncPullRequestToDb(
     projectKeyById: Map<string, string>;
   },
 ): Promise<{ linkedCount: number; updatedExistingCount: number }> {
+  const canonicalRepoFullName = opts.repoFullName.trim().toLowerCase();
   const state = normalizeGitHubPrState(opts.pr);
   const headBranch = opts.pr.head?.ref ?? null;
   const baseBranch = opts.pr.base?.ref ?? null;
@@ -293,7 +294,7 @@ export async function syncPullRequestToDb(
 
   const baseFields = {
     pr_title: String(opts.pr.title || `PR #${opts.pr.number}`),
-    pr_url: String(opts.pr.html_url || `https://github.com/${opts.repoFullName}/pull/${opts.pr.number}`),
+    pr_url: String(opts.pr.html_url || `https://github.com/${canonicalRepoFullName}/pull/${opts.pr.number}`),
     pr_state: state,
     head_branch: headBranch,
     base_branch: baseBranch,
@@ -307,11 +308,12 @@ export async function syncPullRequestToDb(
     github_updated_at: opts.pr.updated_at ?? new Date().toISOString(),
   };
 
-  // 1. Keep any existing links for this (organization, repo_full_name, pr_number) in sync (including manual links).
+  // 1. Keep any existing links for this (organization, canonical repo_full_name, pr_number) in sync.
+  // Exact `.eq` on canonical lowercase avoids SQL LIKE wildcard (`_` / `%`) overmatching.
   let existingQ = admin
     .from("task_github_prs")
     .update(baseFields)
-    .ilike("repo_full_name", opts.repoFullName)
+    .eq("repo_full_name", canonicalRepoFullName)
     .eq("pr_number", opts.pr.number);
   if (opts.organizationId) {
     existingQ = existingQ.eq("organization_id", opts.organizationId);
@@ -338,7 +340,7 @@ export async function syncPullRequestToDb(
       project_id: m.projectId ?? opts.projectId,
       task_id: m.taskId,
       repo_id: opts.repoId,
-      repo_full_name: opts.repoFullName,
+      repo_full_name: canonicalRepoFullName,
       pr_number: opts.pr.number,
       matched_by: m.matchedBy,
       matched_token: m.matchedToken,
