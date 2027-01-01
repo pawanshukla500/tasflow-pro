@@ -252,9 +252,17 @@ export async function verifyCompressedBackupArchive(
   }
 
   const tables = archive.postgres?.tables || {};
-  for (const required of ["projects", "tasks", "project_github_repos", "task_github_prs"]) {
+  for (const required of BACKUP_TABLES) {
     if (!Array.isArray(tables[required])) {
       errors.push(`Required backup table missing or invalid: ${required}`);
+    }
+  }
+  if (archive.firebase_firestore?.status === "exported") {
+    const cols = archive.firebase_firestore.collections || {};
+    for (const col of FIRESTORE_MIRROR_COLLECTIONS) {
+      if (!Array.isArray(cols[col])) {
+        errors.push(`Required Firestore collection missing or invalid: ${col}`);
+      }
     }
   }
 
