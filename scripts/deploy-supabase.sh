@@ -115,7 +115,8 @@ if [[ -n "${SUPABASE_DB_PASSWORD:-}" ]]; then
       "20261231120000_email_inbox_and_accounts.sql" \
       "20261231140000_huly_tracker_and_mcp_oauth.sql" \
       "20270101120000_universal_mail_providers_and_rules.sql" \
-      "20270101140000_reconcile_mcp_oauth_schema.sql"; do
+      "20270101140000_reconcile_mcp_oauth_schema.sql" \
+      "20270101180000_github_pr_links_and_daily_backups.sql"; do
       if [[ -f "$REPO_DIR/supabase/migrations/$mig" ]]; then
         echo "  - Applying $mig via db query..."
         $SUPABASE_CLI db query --db-url "$SUPABASE_DB_URL" -f "$REPO_DIR/supabase/migrations/$mig" \
@@ -189,6 +190,7 @@ deploy_function() {
 
 echo "==> Deploying edge functions..."
 MCP_FUNCTIONS=(mcp-server mcp-oauth issue-mcp-token)
+GITHUB_BACKUP_FUNCTIONS=(github-connect github-sync github-webhook run-daily-backup)
 GOOGLE_FUNCTIONS=(
   google-oauth-start google-oauth-callback google-disconnect google-calendar-sync
   microsoft-oauth-start microsoft-oauth-callback
@@ -210,6 +212,17 @@ for fn in "${MCP_FUNCTIONS[@]}"; do
     deploy_function "$fn" --no-verify-jwt
   else
     deploy_function "$fn"
+  fi
+done
+
+for fn in "${GITHUB_BACKUP_FUNCTIONS[@]}"; do
+  echo "  - $fn"
+  if [[ "$fn" == "github-webhook" || "$fn" == "github-sync" || "$fn" == "run-daily-backup" ]]; then
+    deploy_function "$fn" --no-verify-jwt || \
+      echo "    WARNING: $fn deploy failed (continuing)"
+  else
+    deploy_function "$fn" || \
+      echo "    WARNING: $fn deploy failed (continuing)"
   fi
 done
 

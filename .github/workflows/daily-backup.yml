@@ -1,0 +1,63 @@
+# Independent off-platform safety schedule for TaskFlow Pro daily verified backups
+# Runs every day at 12:00 AM IST (Asia/Kolkata = UTC+05:30 -> 18:30 UTC), plus manual dispatch.
+# Primary schedule also runs inside Supabase pg_cron (`daily-verified-backup-midnight-ist`).
+
+name: Daily Verified Backup (12:00 AM IST)
+
+on:
+  schedule:
+    - cron: "30 18 * * *"
+  workflow_dispatch:
+    inputs:
+      run_restore_drill:
+        description: "Also run isolated test-environment restore verification after backup"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  daily-backup-and-verify:
+    name: Backup Firebase + Postgres & Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Trigger verified backup to private Firebase Storage bucket
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://nekdjoquirhecmejuoba.supabase.co' }}
+          INTERNAL_CRON_KEY: ${{ secrets.INTERNAL_CRON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          KEY="${INTERNAL_CRON_KEY:-$SUPABASE_SERVICE_ROLE_KEY}"
+          if [ -z "$KEY" ]; then
+            echo "::notice::INTERNAL_CRON_KEY / SUPABASE_SERVICE_ROLE_KEY not configured in GitHub Actions; pg_cron handles the 12:00 AM IST trigger directly in Supabase."
+            exit 0
+          fi
+          curl -fsS -X POST "${SUPABASE_URL}/functions/v1/run-daily-backup" \
+            -H "Authorization: Bearer ${KEY}" \
+            -H "x-internal-service-key: ${KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"action":"backup","trigger_source":"github_actions_midnight_ist"}' | tee backup_result.json
+
+      - name: Verify restore in isolated test store
+        if: ${{ inputs.run_restore_drill != false }}
+        env:
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://nekdjoquirhecmejuoba.supabase.co' }}
+          INTERNAL_CRON_KEY: ${{ secrets.INTERNAL_CRON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          KEY="${INTERNAL_CRON_KEY:-$SUPABASE_SERVICE_ROLE_KEY}"
+          if [ -z "$KEY" ]; then
+            exit 0
+          fi
+          curl -fsS -X POST "${SUPABASE_URL}/functions/v1/run-daily-backup" \
+            -H "Authorization: Bearer ${KEY}" \
+            -H "x-internal-service-key: ${KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"action":"verify_restore"}' | tee restore_result.json

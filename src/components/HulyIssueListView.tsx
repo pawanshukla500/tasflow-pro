@@ -24,6 +24,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { HulyPriorityIcon, HulyStatusIcon } from "@/components/HulyIcons";
+import { TaskGitHubPrBadge } from "@/components/github/TaskGitHubPrBadge";
+import type { TaskGitHubPr } from "@/lib/githubApi";
 import {
   formatIssueKey,
   PROJECT_PRIORITY_TIERS,
@@ -49,6 +51,7 @@ interface HulyIssueListViewProps {
   tasks: TaskRow[];
   projectIdentifier?: string;
   sectionTitles?: Record<string, string>;
+  prsByTaskId?: Map<string, TaskGitHubPr[]>;
   initialPriorityFilter?: ProjectPriorityTier | "all";
   onOpenTask: (task: TaskRow) => void;
   onCreateTask: (status?: ProjectPipelineStatus) => void;
@@ -75,6 +78,7 @@ export function HulyIssueListView({
   tasks,
   projectIdentifier = "TSK",
   sectionTitles = {},
+  prsByTaskId,
   initialPriorityFilter = "all",
   onOpenTask,
   onCreateTask,
@@ -353,7 +357,7 @@ export function HulyIssueListView({
                           )}
 
                           {/* Monospace Huly Issue Identifier */}
-                          <span className="huly-mono-key w-[62px] shrink-0">{issueKey}</span>
+                          <span className="huly-mono-key w-[88px] whitespace-nowrap shrink-0">{issueKey}</span>
 
                           {/* Inline Status Picker */}
                           {onChangeStatus ? (
@@ -392,6 +396,9 @@ export function HulyIssueListView({
                           >
                             {task.title}
                           </button>
+
+                          {/* Clickable GitHub PR Icon beside linked task (Huly placement) */}
+                          <TaskGitHubPrBadge prs={prsByTaskId?.get(task.id)} compact />
 
                           {/* Section / Workstream chip */}
                           {sectionName && (

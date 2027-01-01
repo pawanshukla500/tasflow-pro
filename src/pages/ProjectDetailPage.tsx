@@ -48,6 +48,9 @@ import { ProjectSectionsEditor } from "@/components/ProjectSectionsEditor";
 import { ProjectOverviewTab } from "@/components/ProjectOverviewTab";
 import { HulyIssueListView } from "@/components/HulyIssueListView";
 import { HulyIssueDetailPanel } from "@/components/HulyIssueDetailPanel";
+import { GitHubMarkIcon } from "@/components/github/GitHubIcons";
+import { ProjectGitHubDialog } from "@/components/github/ProjectGitHubDialog";
+import { useProjectGitHubRepos, useTaskGitHubPrs } from "@/hooks/useGitHubPrs";
 import {
   ProjectGlyph,
   ProjectHealthBadge,
@@ -110,6 +113,16 @@ export default function ProjectDetailPage() {
   });
   const { update, archive, restore, remove } = useProjectMutations();
   const { sections } = useProjectSections(fixture ? undefined : id);
+  const { repos: projectRepos, refetch: refetchRepos } = useProjectGitHubRepos(
+    fixture ? undefined : id,
+    !fixture && Boolean(id),
+  );
+  const {
+    prsByTaskId,
+    prStatsByProjectId,
+    invalidate: invalidateGitHubPrs,
+  } = useTaskGitHubPrs({ projectId: fixture ? undefined : id }, !fixture && Boolean(id));
+  const [githubDialogOpen, setGithubDialogOpen] = useState(false);
   const fixtureBundle = fixture ? buildProjectFixture() : null;
   const project = fixtureBundle?.project ?? remoteProject.project;
   const projectLoading = fixture ? false : remoteProject.loading;
@@ -373,6 +386,32 @@ export default function ProjectDetailPage() {
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2.5 text-xs gap-1.5 cursor-pointer"
+                data-testid="project-github-connect-btn"
+                onClick={() => setGithubDialogOpen(true)}
+              >
+                <GitHubMarkIcon className="h-3.5 w-3.5 text-foreground" />
+                <span>
+                  {projectRepos.length > 0
+                    ? projectRepos.length === 1
+                      ? projectRepos[0].repo_name
+                      : `${projectRepos.length} repos`
+                    : "GitHub"}
+                </span>
+                {prStatsByProjectId.get(project.id)?.open ? (
+                  <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-mono-num font-semibold text-emerald-700 dark:text-emerald-300">
+                    {prStatsByProjectId.get(project.id)?.open} open
+                  </span>
+                ) : prStatsByProjectId.get(project.id)?.merged ? (
+                  <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-mono-num font-semibold text-violet-700 dark:text-violet-300">
+                    {prStatsByProjectId.get(project.id)?.merged} merged
+                  </span>
+                ) : null}
+              </Button>
               <ProjectMcpPopover
                 project={project}
                 sections={sections}
@@ -594,6 +633,7 @@ export default function ProjectDetailPage() {
               focusStatus={focusStatus}
               columnRefs={columnRefs}
               sectionTitles={sectionTitles}
+              prsByTaskId={prsByTaskId}
               onCreateInStatus={(status) => {
                 setCreateStatus(status);
                 setShowCreate(true);
@@ -609,6 +649,7 @@ export default function ProjectDetailPage() {
                 tasks={scopedTasks}
                 projectIdentifier={projectIdentifier}
                 sectionTitles={sectionTitles}
+                prsByTaskId={prsByTaskId}
                 initialPriorityFilter={issuesPrioritySeed}
                 onOpenTask={setInspectTask}
                 onCreateTask={(status) => {
@@ -834,6 +875,8 @@ export default function ProjectDetailPage() {
         projectName={project.name}
         projectIdentifier={projectIdentifier}
         sectionName={liveInspectTask?.section_id ? sectionTitles[liveInspectTask.section_id] : null}
+        linkedPrs={liveInspectTask ? prsByTaskId.get(liveInspectTask.id) : undefined}
+        readOnlyGitHub={fixture}
         onClose={() => setInspectTask(null)}
         onUpdateStatus={updateTaskStatus}
         onUpdateFields={handleUpdateTaskFields}
@@ -842,6 +885,20 @@ export default function ProjectDetailPage() {
           setEditingTask(task);
         }}
         onDelete={deleteTask}
+      />
+      <ProjectGitHubDialog
+        open={githubDialogOpen}
+        onOpenChange={setGithubDialogOpen}
+        projectId={project.id}
+        projectName={project.name}
+        projectIdentifier={projectIdentifier}
+        connectedRepos={projectRepos}
+        prStats={prStatsByProjectId.get(project.id)}
+        readOnly={fixture}
+        onChanged={() => {
+          void refetchRepos();
+          invalidateGitHubPrs();
+        }}
       />
       {editingTask && <EditTaskModal task={editingTask} onClose={() => setEditingTask(null)} />}
       <CreateProjectDialog open={editProjectOpen} onOpenChange={setEditProjectOpen} project={project} />

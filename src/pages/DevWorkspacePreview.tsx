@@ -24,6 +24,11 @@ import { ConnectEmailAccountDialog } from "@/components/ConnectEmailAccountDialo
 import { EmailIntegrationsHub } from "@/components/EmailIntegrationsHub";
 import { EmailReportPreview } from "@/components/EmailReportPreview";
 import { McpTokensPanel } from "@/components/McpTokensPanel";
+import { BackupStatusPanel } from "@/components/BackupStatusPanel";
+import { GitHubMarkIcon, ProjectGitHubSummaryPill } from "@/components/github/GitHubIcons";
+import { ProjectGitHubDialog } from "@/components/github/ProjectGitHubDialog";
+import { summarizePrStates } from "@/hooks/useGitHubPrs";
+import type { BackupStatusResponse, ProjectGitHubRepo, TaskGitHubPr } from "@/lib/githubApi";
 import { ProjectOverviewTab } from "@/components/ProjectOverviewTab";
 import { DirectorOverviewSection } from "@/components/DirectorOverviewSection";
 import { ProjectMcpPopover } from "@/components/ProjectMcpPopover";
@@ -97,6 +102,7 @@ type PreviewSurface =
   | "team"
   | "inbox"
   | "integrations"
+  | "backups"
   | "reports";
 
 const SEED_DEPARTMENTS = [
@@ -519,6 +525,252 @@ const SEED_TASKS: TaskRow[] = [
   },
 ];
 
+const SEED_GITHUB_REPOS: ProjectGitHubRepo[] = [
+  {
+    id: "repo-ops-1",
+    organization_id: "org-youthnic",
+    project_id: "proj-p0-fulfillment",
+    github_account_id: null,
+    repo_owner: "pawanshukla500",
+    repo_name: "tasflow-pro",
+    repo_full_name: "pawanshukla500/tasflow-pro",
+    default_branch: "main",
+    webhook_id: 991204,
+    sync_enabled: true,
+    last_synced_at: "2027-01-01T14:15:00Z",
+    last_sync_status: "ok",
+    last_sync_error: null,
+    created_by: "u-pawan",
+    created_at: "2026-12-28T09:00:00Z",
+    updated_at: "2027-01-01T14:15:00Z",
+  },
+  {
+    id: "repo-tfp-1",
+    organization_id: "org-youthnic",
+    project_id: "proj-p1-taskflow",
+    github_account_id: null,
+    repo_owner: "pawanshukla500",
+    repo_name: "tasflow-pro",
+    repo_full_name: "pawanshukla500/tasflow-pro",
+    default_branch: "main",
+    webhook_id: 991205,
+    sync_enabled: true,
+    last_synced_at: "2027-01-01T14:15:00Z",
+    last_sync_status: "ok",
+    last_sync_error: null,
+    created_by: "u-pawan",
+    created_at: "2026-12-29T09:00:00Z",
+    updated_at: "2027-01-01T14:15:00Z",
+  },
+];
+
+const SEED_TASK_GITHUB_PRS: TaskGitHubPr[] = [
+  {
+    id: "pr-link-1",
+    organization_id: "org-youthnic",
+    project_id: "proj-p0-fulfillment",
+    task_id: "t-101",
+    repo_id: "repo-ops-1",
+    repo_full_name: "pawanshukla500/tasflow-pro",
+    pr_number: 129,
+    pr_title: "feat(github): OPS-640566 GitHub PR links, Huly indicators & daily verified backups",
+    pr_url: "https://github.com/pawanshukla500/tasflow-pro/pull/129",
+    pr_state: "open",
+    head_branch: "feat/github-prs-and-daily-backups",
+    base_branch: "main",
+    author_login: "pawanshukla500",
+    author_avatar_url: null,
+    matched_by: "title",
+    matched_token: "OPS-640566",
+    additions: 1420,
+    deletions: 84,
+    changed_files: 22,
+    merged_at: null,
+    closed_at: null,
+    github_updated_at: "2027-01-01T14:12:00Z",
+    created_at: "2027-01-01T14:00:00Z",
+    updated_at: "2027-01-01T14:12:00Z",
+  },
+  {
+    id: "pr-link-2",
+    organization_id: "org-youthnic",
+    project_id: "proj-p0-fulfillment",
+    task_id: "t-101",
+    repo_id: "repo-ops-1",
+    repo_full_name: "pawanshukla500/tasflow-pro",
+    pr_number: 128,
+    pr_title: "feat: role-based MCP access control, Assigned By visibility, Home Overview & smooth dnd-kit Kanban",
+    pr_url: "https://github.com/pawanshukla500/tasflow-pro/pull/128",
+    pr_state: "merged",
+    head_branch: "feat/mcp-rbac-board-dnd-overview",
+    base_branch: "main",
+    author_login: "pawanshukla500",
+    author_avatar_url: null,
+    matched_by: "branch",
+    matched_token: "t-101",
+    additions: 968,
+    deletions: 214,
+    changed_files: 18,
+    merged_at: "2027-01-01T13:18:00Z",
+    closed_at: "2027-01-01T13:18:00Z",
+    github_updated_at: "2027-01-01T13:18:00Z",
+    created_at: "2027-01-01T12:15:00Z",
+    updated_at: "2027-01-01T13:18:00Z",
+  },
+  {
+    id: "pr-link-3",
+    organization_id: "org-youthnic",
+    project_id: "proj-p0-fulfillment",
+    task_id: "t-103",
+    repo_id: "repo-ops-1",
+    repo_full_name: "pawanshukla500/tasflow-pro",
+    pr_number: 126,
+    pr_title: "fix(ops): barcode exception log ingestion & scanner fallback",
+    pr_url: "https://github.com/pawanshukla500/tasflow-pro/pull/126",
+    pr_state: "draft",
+    head_branch: "fix/t-103-ajio-scanner",
+    base_branch: "main",
+    author_login: "pawanshukla500",
+    author_avatar_url: null,
+    matched_by: "description",
+    matched_token: "t-103",
+    additions: 145,
+    deletions: 31,
+    changed_files: 4,
+    merged_at: null,
+    closed_at: null,
+    github_updated_at: "2027-01-01T10:45:00Z",
+    created_at: "2027-01-01T10:00:00Z",
+    updated_at: "2027-01-01T10:45:00Z",
+  },
+  {
+    id: "pr-link-4",
+    organization_id: "org-youthnic",
+    project_id: "proj-p0-fulfillment",
+    task_id: "t-106",
+    repo_id: "repo-ops-1",
+    repo_full_name: "pawanshukla500/tasflow-pro",
+    pr_number: 122,
+    pr_title: "chore(sla): calibrate East & West warehouse threshold telemetry",
+    pr_url: "https://github.com/pawanshukla500/tasflow-pro/pull/122",
+    pr_state: "merged",
+    head_branch: "chore/sla-calibration",
+    base_branch: "main",
+    author_login: "pawanshukla500",
+    author_avatar_url: null,
+    matched_by: "title",
+    matched_token: "t-106",
+    additions: 88,
+    deletions: 12,
+    changed_files: 3,
+    merged_at: "2026-12-28T13:55:00Z",
+    closed_at: "2026-12-28T13:55:00Z",
+    github_updated_at: "2026-12-28T13:55:00Z",
+    created_at: "2026-12-28T12:00:00Z",
+    updated_at: "2026-12-28T13:55:00Z",
+  },
+];
+
+const SEED_BACKUP_STATUS: BackupStatusResponse = {
+  ok: true,
+  schedule_cron_utc: "30 18 * * *",
+  schedule_ist: "Daily at 12:00 AM IST (Asia/Kolkata)",
+  latest_verified: {
+    schema_version: "2.0.0",
+    run_id: "run-20270101-midnight-ist",
+    ist_date: "2027-01-01",
+    created_at: "2026-12-31T18:30:04Z",
+    verified_at: "2026-12-31T18:30:19Z",
+    storage_bucket: "taskflow-pro-by-vb-exports.firebasestorage.app",
+    object_path: "private-backups/verified/2027-01-01/run-20270101-midnight-ist/backup.json.gz",
+    sha256_checksum: "8e71a9c4b23f01d8a5e71234567890abcdef1234567890abcdef1234567890ab",
+    byte_size: 48620,
+    postgres_table_counts: {
+      projects: 6,
+      tasks: 143,
+      project_github_repos: 2,
+      task_github_prs: 4,
+      profiles: 12,
+    },
+    firestore_status: "exported",
+    firestore_collection_counts: {
+      projects: 6,
+      tasks: 143,
+      project_github_repos: 2,
+      task_github_prs: 4,
+    },
+    previous_verified_object_path:
+      "private-backups/verified/2026-12-31/run-20261231-midnight-ist/backup.json.gz",
+  },
+  runs: [
+    {
+      id: "run-20270101-midnight-ist",
+      started_at: "2026-12-31T18:30:01Z",
+      finished_at: "2026-12-31T18:30:19Z",
+      status: "verified",
+      trigger_source: "scheduled_midnight_ist",
+      ist_date: "2027-01-01",
+      storage_bucket: "taskflow-pro-by-vb-exports.firebasestorage.app",
+      staging_object_path: null,
+      verified_object_path:
+        "private-backups/verified/2027-01-01/run-20270101-midnight-ist/backup.json.gz",
+      previous_verified_object_path:
+        "private-backups/verified/2026-12-31/run-20261231-midnight-ist/backup.json.gz",
+      sha256_checksum: "8e71a9c4b23f01d8a5e71234567890abcdef1234567890abcdef1234567890ab",
+      byte_size: 48620,
+      postgres_table_counts: {
+        projects: 6,
+        tasks: 143,
+        project_github_repos: 2,
+        task_github_prs: 4,
+      },
+      firestore_collection_counts: {
+        projects: 6,
+        tasks: 143,
+        project_github_repos: 2,
+        task_github_prs: 4,
+      },
+      firestore_status: "exported",
+      restore_verified_at: "2027-01-01T14:20:00Z",
+      restore_verification_summary: null,
+      alert_sent: false,
+      error_message: null,
+    },
+    {
+      id: "run-20261231-midnight-ist",
+      started_at: "2026-12-30T18:30:02Z",
+      finished_at: "2026-12-30T18:30:18Z",
+      status: "verified",
+      trigger_source: "scheduled_midnight_ist",
+      ist_date: "2026-12-31",
+      storage_bucket: "taskflow-pro-by-vb-exports.firebasestorage.app",
+      staging_object_path: null,
+      verified_object_path:
+        "private-backups/verified/2026-12-31/run-20261231-midnight-ist/backup.json.gz",
+      previous_verified_object_path: null,
+      sha256_checksum: "5c20d7a9e11234567890abcdef1234567890abcdef1234567890abcdef123456",
+      byte_size: 46104,
+      postgres_table_counts: {
+        projects: 6,
+        tasks: 139,
+        project_github_repos: 2,
+        task_github_prs: 3,
+      },
+      firestore_collection_counts: {
+        projects: 6,
+        tasks: 139,
+        project_github_repos: 2,
+        task_github_prs: 3,
+      },
+      firestore_status: "exported",
+      restore_verified_at: null,
+      restore_verification_summary: null,
+      alert_sent: false,
+      error_message: null,
+    },
+  ],
+};
+
 function DevWorkspaceInner({
   surface,
   setSurface,
@@ -561,7 +813,43 @@ function DevWorkspaceInner({
   const [seedWorkSlots] = useState<WorkSlot[]>(() => buildSeedWorkSlots());
   const [issuesPrioritySeed, setIssuesPrioritySeed] = useState<ProjectPriorityTier | "all">("all");
   const [deleteProjectTarget, setDeleteProjectTarget] = useState<ProjectRow | null>(null);
+  const [githubDialogOpen, setGithubDialogOpen] = useState(false);
   const columnRefs = useRef<Partial<Record<ProjectPipelineStatus, HTMLElement | null>>>({});
+
+  const seedReposByProjectId = useMemo(() => {
+    const map = new Map<string, ProjectGitHubRepo[]>();
+    for (const r of SEED_GITHUB_REPOS) {
+      const list = map.get(r.project_id) || [];
+      list.push(r);
+      map.set(r.project_id, list);
+    }
+    return map;
+  }, []);
+
+  const seedPrsByTaskId = useMemo(() => {
+    const map = new Map<string, TaskGitHubPr[]>();
+    for (const pr of SEED_TASK_GITHUB_PRS) {
+      const list = map.get(pr.task_id) || [];
+      list.push(pr);
+      map.set(pr.task_id, list);
+    }
+    return map;
+  }, []);
+
+  const seedPrStatsByProjectId = useMemo(() => {
+    const byProject = new Map<string, TaskGitHubPr[]>();
+    for (const pr of SEED_TASK_GITHUB_PRS) {
+      if (!pr.project_id) continue;
+      const list = byProject.get(pr.project_id) || [];
+      list.push(pr);
+      byProject.set(pr.project_id, list);
+    }
+    const out = new Map<string, ReturnType<typeof summarizePrStates>>();
+    for (const [pid, list] of byProject.entries()) {
+      out.set(pid, summarizePrStates(list));
+    }
+    return out;
+  }, []);
 
   const previewRightInboxItems = useMemo<RightInboxItem[]>(() => {
     const now = Date.now();
@@ -967,6 +1255,10 @@ function DevWorkspaceInner({
                                 <span className="font-mono-num font-medium">{working}</span> working
                               </span>
                             )}
+                            <ProjectGitHubSummaryPill
+                              repos={seedReposByProjectId.get(p.id) || []}
+                              prStats={seedPrStatsByProjectId.get(p.id)}
+                            />
                             <ProjectLifecycleBadge status={p.lifecycle_status} />
                             <ProjectTierBadge tier={p.priority_tier} />
                             <div className="hidden md:block">
@@ -1073,6 +1365,7 @@ function DevWorkspaceInner({
                 tasks={activeProjectTasks}
                 projectIdentifier={deriveProjectIdentifier(activeProject.name, activeProject.identifier)}
                 sectionTitles={sectionTitles}
+                prsByTaskId={seedPrsByTaskId}
                 initialPriorityFilter={issuesPrioritySeed}
                 onOpenTask={setInspectTask}
                 onCreateTask={() => setShowNewTask(true)}
@@ -1095,6 +1388,18 @@ function DevWorkspaceInner({
                 <div className="flex items-center gap-1.5">
                   <Button
                     size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-xs gap-1.5 cursor-pointer"
+                    onClick={() => setGithubDialogOpen(true)}
+                  >
+                    <GitHubMarkIcon className="h-3.5 w-3.5" />
+                    <span>tasflow-pro</span>
+                    <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-mono-num font-semibold text-emerald-700 dark:text-emerald-300">
+                      1 open
+                    </span>
+                  </Button>
+                  <Button
+                    size="sm"
                     variant={rightInboxOpen ? "secondary" : "outline"}
                     className="h-7 px-2.5 text-xs hidden xl:inline-flex"
                     data-testid="board-toggle-right-inbox"
@@ -1115,6 +1420,7 @@ function DevWorkspaceInner({
                   focusStatus={null}
                   columnRefs={columnRefs}
                   sectionTitles={sectionTitles}
+                  prsByTaskId={seedPrsByTaskId}
                   allowDragOverride={!user}
                   onCreateInStatus={() => setShowNewTask(true)}
                   onOpenTask={setInspectTask}
@@ -1376,6 +1682,14 @@ function DevWorkspaceInner({
             </div>
           )}
 
+          {surface === "backups" && (
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl w-full mx-auto">
+              <div className="huly-panel p-5">
+                <BackupStatusPanel previewData={SEED_BACKUP_STATUS} />
+              </div>
+            </div>
+          )}
+
           {surface === "reports" && (
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl w-full mx-auto">
               <EmailReportPreview />
@@ -1399,10 +1713,25 @@ function DevWorkspaceInner({
           activeProject ? deriveProjectIdentifier(activeProject.name, activeProject.identifier) : "OPS"
         }
         sectionName={liveInspectTask?.section_id ? sectionTitles[liveInspectTask.section_id] : null}
+        linkedPrs={liveInspectTask ? seedPrsByTaskId.get(liveInspectTask.id) : undefined}
+        readOnlyGitHub={!user}
         onClose={() => setInspectTask(null)}
         onUpdateStatus={handleStatusChange}
         onUpdateFields={handleFieldChange}
       />
+      {activeProject && (
+        <ProjectGitHubDialog
+          open={githubDialogOpen}
+          onOpenChange={setGithubDialogOpen}
+          projectId={activeProject.id}
+          projectName={activeProject.name}
+          projectIdentifier={deriveProjectIdentifier(activeProject.name, activeProject.identifier)}
+          connectedRepos={seedReposByProjectId.get(activeProject.id) || []}
+          prStats={seedPrStatsByProjectId.get(activeProject.id)}
+          readOnly={!user}
+          onChanged={() => {}}
+        />
+      )}
 
       {showNewTask && (
         <CreateTaskModal
@@ -1473,6 +1802,7 @@ const VALID_SURFACES = new Set<PreviewSurface>([
   "team",
   "inbox",
   "integrations",
+  "backups",
   "reports",
 ]);
 

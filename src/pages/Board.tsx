@@ -59,6 +59,9 @@ import {
   MiniProgressRing,
   ProjectGlyph,
 } from "@/components/HulyIcons";
+import { TaskGitHubPrBadge } from "@/components/github/TaskGitHubPrBadge";
+import { useTaskGitHubPrs } from "@/hooks/useGitHubPrs";
+import type { TaskGitHubPr } from "@/lib/githubApi";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAccessScope } from "@/hooks/useAccessScope";
 import { ScopeBanner } from "@/components/ScopeBanner";
@@ -155,6 +158,7 @@ function normalizeColStatus(status: string): TaskStatus {
 
 interface BoardCardProps {
   task: TaskRow;
+  linkedPrs?: TaskGitHubPr[];
   today: string;
   allowed: string[];
   canDelete: boolean;
@@ -170,6 +174,7 @@ interface BoardCardProps {
 
 const BoardCardSurface = memo(function BoardCardSurface({
   task,
+  linkedPrs,
   today,
   allowed,
   canDelete,
@@ -328,17 +333,22 @@ const BoardCardSurface = memo(function BoardCardSurface({
         )}
       </div>
 
-      {/* Progress Ring + Issue Key */}
-      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-        {pct !== null ? (
-          <>
-            <MiniProgressRing pct={pct} />
-            <span className="font-mono-num text-foreground/85">{pct}%</span>
-          </>
-        ) : (
-          <HulyStatusIcon status={task.status} />
+      {/* Progress Ring + Issue Key + GitHub PR Icon (Huly placement) */}
+      <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
+        <div className="inline-flex items-center gap-1.5 min-w-0">
+          {pct !== null ? (
+            <>
+              <MiniProgressRing pct={pct} />
+              <span className="font-mono-num text-foreground/85">{pct}%</span>
+            </>
+          ) : (
+            <HulyStatusIcon status={task.status} />
+          )}
+          <span className="huly-mono-key text-[10.5px] ml-1 truncate">{issueKey}</span>
+        </div>
+        {!isOverlay && linkedPrs && linkedPrs.length > 0 && (
+          <TaskGitHubPrBadge prs={linkedPrs} compact />
         )}
-        <span className="huly-mono-key text-[10.5px] ml-1">{issueKey}</span>
       </div>
 
       {/* Footer: Assigned To + Due Date + Assigned By */}
@@ -431,6 +441,7 @@ const DraggableBoardCard = memo(function DraggableBoardCard(props: BoardCardProp
 interface KanbanColumnProps {
   col: { status: TaskStatus; label: string; dot: string };
   tasks: TaskRow[];
+  prsByTaskId: Map<string, TaskGitHubPr[]>;
   visibleLimit: number;
   onShowMore: (status: TaskStatus) => void;
   onShowAll: (status: TaskStatus) => void;
@@ -450,6 +461,7 @@ interface KanbanColumnProps {
 const KanbanColumn = memo(function KanbanColumn({
   col,
   tasks,
+  prsByTaskId,
   visibleLimit,
   onShowMore,
   onShowAll,
@@ -533,6 +545,7 @@ const KanbanColumn = memo(function KanbanColumn({
           <DraggableBoardCard
             key={task.id}
             task={task}
+            linkedPrs={prsByTaskId.get(task.id)}
             today={today}
             allowed={allowedStatusesForUser(task, userId, isAdminOrMD, managedDepartments)}
             canDelete={canDeleteTask(task, userId, isAdminOrMD)}
@@ -580,6 +593,7 @@ type BoardViewMode = "user" | "department";
 
 const Board = () => {
   const { tasks: allTasks, loading, fetchTasks, updateTaskStatus, deleteTask } = useTasks();
+  const { prsByTaskId } = useTaskGitHubPrs();
   const { user, isAdminOrMD, managedDepartments, accessScope } = useAuth();
   const { filterBoardTasks, filterDepartments, filterProfiles } = useAccessScope();
   const queryClient = useQueryClient();
@@ -927,6 +941,7 @@ const Board = () => {
               key={col.status}
               col={col}
               tasks={tasksByColumn[col.status]}
+              prsByTaskId={prsByTaskId}
               visibleLimit={columnLimits[col.status]}
               onShowMore={handleShowMore}
               onShowAll={handleShowAll}
@@ -979,6 +994,7 @@ const Board = () => {
             ? deriveProjectIdentifier(liveInspectTask.project_name)
             : "TSK"
         }
+        linkedPrs={liveInspectTask ? prsByTaskId.get(liveInspectTask.id) : undefined}
         onClose={() => setInspectTask(null)}
         onUpdateStatus={updateTaskStatus}
         onUpdateFields={handleUpdateTaskFields}

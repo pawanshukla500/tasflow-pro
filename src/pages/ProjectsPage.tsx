@@ -30,6 +30,8 @@ import {
   ProjectTierBadge,
 } from "@/components/HulyIcons";
 import { useProjects, useProjectMutations } from "@/hooks/useProjects";
+import { useProjectGitHubRepos, useTaskGitHubPrs } from "@/hooks/useGitHubPrs";
+import { ProjectGitHubSummaryPill } from "@/components/github/GitHubIcons";
 import { supabase } from "@/integrations/supabase/client";
 import { type ProjectRow, type ProjectStatusBreakdown, type ProjectWithStats } from "@/lib/projects";
 import { PROJECT_FLOW_STEPS, PROJECT_BLOCKED_STEP, pipelineStatusOf } from "@/lib/projectPipeline";
@@ -76,6 +78,8 @@ export default function ProjectsPage() {
   const [search, setSearch] = useState("");
   const [collapsedTiers, setCollapsedTiers] = useState<Record<string, boolean>>({});
   const { projects, loading } = useProjects(showArchived);
+  const { reposByProjectId } = useProjectGitHubRepos();
+  const { prStatsByProjectId } = useTaskGitHubPrs();
   const { update, archive, restore, remove } = useProjectMutations();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ProjectRow | null>(null);
@@ -330,8 +334,12 @@ export default function ProjectsPage() {
           </div>
         </div>
 
-        {/* Working + P0 alerts */}
+        {/* Working + P0 alerts + Connected GitHub Repo & PR Status */}
         <div className="flex items-center gap-2 shrink-0">
+          <ProjectGitHubSummaryPill
+            repos={reposByProjectId.get(project.id) || []}
+            prStats={prStatsByProjectId.get(project.id)}
+          />
           {(project.p0OpenCount || 0) > 0 && (
             <span className="rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold huly-tier-p0 border">
               {project.p0OpenCount} P0
@@ -881,6 +889,10 @@ export default function ProjectsPage() {
                   <p className="text-xs text-muted-foreground line-clamp-2 min-h-[2rem]">
                     {project.description || "No charter description"}
                   </p>
+                  <ProjectGitHubSummaryPill
+                    repos={reposByProjectId.get(project.id) || []}
+                    prStats={prStatsByProjectId.get(project.id)}
+                  />
                   <div className="space-y-1.5 pt-1">
                     <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                       <span className="inline-flex items-center gap-2.5">

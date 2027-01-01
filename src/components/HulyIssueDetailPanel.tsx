@@ -23,6 +23,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { HulyPriorityIcon, HulyStatusIcon } from "@/components/HulyIcons";
+import { TaskLinkedPrsSection } from "@/components/github/TaskLinkedPrsSection";
+import type { TaskGitHubPr } from "@/lib/githubApi";
 import {
   formatIssueKey,
   PROJECT_PRIORITY_TIERS,
@@ -42,6 +44,8 @@ interface HulyIssueDetailPanelProps {
   projectName?: string;
   projectIdentifier?: string;
   sectionName?: string | null;
+  linkedPrs?: TaskGitHubPr[];
+  readOnlyGitHub?: boolean;
   onClose: () => void;
   onUpdateStatus?: (taskId: string, status: ProjectPipelineStatus) => Promise<unknown> | void;
   onUpdateFields?: (
@@ -63,6 +67,8 @@ export function HulyIssueDetailPanel({
   projectName = "Workspace",
   projectIdentifier = "TSK",
   sectionName,
+  linkedPrs,
+  readOnlyGitHub = false,
   onClose,
   onUpdateStatus,
   onUpdateFields,
@@ -207,6 +213,14 @@ export function HulyIssueDetailPanel({
                 className="text-[13px] leading-relaxed bg-card/50 border-border/70 resize-y"
               />
             </div>
+
+            {/* Linked GitHub Pull Requests */}
+            <TaskLinkedPrsSection
+              taskId={task.id}
+              issueKey={issueKey}
+              prsOverride={linkedPrs}
+              readOnly={readOnlyGitHub}
+            />
 
             {/* Dependencies / Blockers */}
             {((task.blocked_by && task.blocked_by.length > 0) ||

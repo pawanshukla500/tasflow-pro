@@ -23,6 +23,8 @@ import TaskReviewDialog from "@/components/TaskReviewDialog";
 import { ExtendTaskDueDateDialog } from "@/components/ExtendTaskDueDateDialog";
 import { EntityLookupField, EntityLinkPreview } from "@/components/EntityLookupField";
 import { HulyPriorityIcon, HulyStatusIcon, ProjectGlyph } from "@/components/HulyIcons";
+import { TaskLinkedPrsSection } from "@/components/github/TaskLinkedPrsSection";
+import { deriveProjectIdentifier, formatIssueKey } from "@/lib/hulyTracker";
 import { useProjectSections } from "@/hooks/useProjectSections";
 import { resolveTaskContainerAssignment, sectionIdForProject } from "@/lib/projectLookup";
 import { isUnknownColumnError, omitTaskHourColumns, parseNonNegativeNumber } from "@/lib/projectBudget";
@@ -874,6 +876,17 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
               disabled={saving || aiBusy === "subtasks"}
               showCompleted
             />
+
+            <div className="pt-2 border-t">
+              <TaskLinkedPrsSection
+                taskId={task.id}
+                issueKey={formatIssueKey(
+                  task.project_name ? deriveProjectIdentifier(task.project_name) : "TSK",
+                  task.id,
+                )}
+                className="border-t-0 pt-0"
+              />
+            </div>
 
             <div className="pt-2 border-t">
               <TaskAttachments taskId={task.id} />
