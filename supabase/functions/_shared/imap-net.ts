@@ -69,9 +69,12 @@ export function isBlockedHostname(host: string): boolean {
 /**
  * Validates that a host is not a local/internal name and resolves via DNS strictly
  * to public IP addresses (preventing DNS-rebinding/SSRF to loopback, RFC1918, or metadata IPs).
- * Returns the normalized hostname (without trailing dots).
+ * Returns both the normalized hostname (for TLS SNI & certificate verification) and a validated
+ * public IP address (to pin the TCP socket without a second DNS lookup).
  */
-export async function assertSafePublicHost(rawHost: string): Promise<string> {
+export async function resolveSafePublicHost(
+  rawHost: string,
+): Promise<{ hostname: string; ip: string }> {
   const host = rawHost.trim().toLowerCase().replace(/\.+$/, "");
   if (isBlockedHostname(host)) {
     throw new Error("Enter a valid public mail server host");
@@ -79,7 +82,7 @@ export async function assertSafePublicHost(rawHost: string): Promise<string> {
 
   // If the host is an IP literal, we already verified it is public above.
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":")) {
-    return host;
+    return { hostname: host, ip: host.replace(/^\[|\]$/g, "") };
   }
 
   const [v4, v6] = await Promise.all([
@@ -95,7 +98,44 @@ export async function assertSafePublicHost(rawHost: string): Promise<string> {
       throw new Error("Mail server host resolves to a restricted private or loopback network");
     }
   }
-  return host;
+  return { hostname: host, ip: ips[0] };
+}
+
+export async function assertSafePublicHost(rawHost: string): Promise<string> {
+  const resolved = await resolveSafePublicHost(rawHost);
+  return resolved.hostname;
+}
+
+/**
+ * Connects over TCP directly to the DNS-validated public IP (preventing DNS rebinding)
+ * and upgrades the connection to TLS using the original hostname for SNI and certificate checks.
+ */
+export async function connectSafeImapTls(
+  rawHost: string,
+  port: number,
+  timeoutMs: number,
+): Promise<{ conn: Deno.TlsConn; hostname: string }> {
+  const { hostname, ip } = await resolveSafePublicHost(rawHost);
+  const tcpConn = await withTimeout(
+    Deno.connect({ hostname: ip, port }),
+    timeoutMs,
+    `Timed out connecting to IMAP server ${hostname}:${port}`,
+  );
+  try {
+    const tlsConn = await withTimeout(
+      Deno.startTls(tcpConn, { hostname }),
+      timeoutMs,
+      `Timed out during TLS handshake with IMAP server ${hostname}:${port}`,
+    );
+    return { conn: tlsConn, hostname };
+  } catch (err) {
+    try {
+      tcpConn.close();
+    } catch {
+      /* ignore close errors */
+    }
+    throw err;
+  }
 }
 
 /**

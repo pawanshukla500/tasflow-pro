@@ -7,7 +7,7 @@ import {
   requireUser,
 } from "../_shared/google-oauth.ts";
 import {
-  assertSafePublicHost,
+  connectSafeImapTls,
   quoteImapString,
   withTimeout,
 } from "../_shared/imap-net.ts";
@@ -122,6 +122,7 @@ async function syncGmailAccount(
   const messageIds = new Set<string>();
   const previousCursor = (account.sync_cursor as string | null) || null;
   let candidateHistoryId = previousCursor;
+  let lastCompletedBatchHistoryId: string | null = null;
   let usedHistorySync = false;
   let historyIncomplete = false;
 
@@ -140,16 +141,36 @@ async function syncGmailAccount(
         const hBody = await hRes.json();
         usedHistorySync = true;
         if (hBody.historyId) candidateHistoryId = String(hBody.historyId);
+        let batchFilled = false;
         for (const h of hBody.history || []) {
+          const addedIds: string[] = [];
           for (const added of h.messagesAdded || []) {
             const msg = added.message;
             if (msg?.id && !(msg.labelIds || []).includes("DRAFT")) {
-              messageIds.add(String(msg.id));
+              addedIds.push(String(msg.id));
             }
+          }
+          if (addedIds.length === 0) {
+            if (h.id) lastCompletedBatchHistoryId = String(h.id);
+            continue;
+          }
+          const newUnique = addedIds.filter((id) => !messageIds.has(id));
+          // Stop cleanly before overflowing maxMessages so we advance cursor strictly to complete
+          // history records (unless the very first record alone exceeds maxMessages).
+          if (messageIds.size > 0 && messageIds.size + newUnique.length > maxMessages) {
+            historyIncomplete = true;
+            batchFilled = true;
+            break;
+          }
+          for (const id of newUnique) messageIds.add(id);
+          if (h.id) lastCompletedBatchHistoryId = String(h.id);
+          if (messageIds.size >= maxMessages) {
+            batchFilled = true;
+            break;
           }
         }
         pageToken = hBody.nextPageToken ? String(hBody.nextPageToken) : null;
-        if (!pageToken || messageIds.size >= maxMessages) {
+        if (!pageToken || batchFilled) {
           if (pageToken) historyIncomplete = true;
           break;
         }
@@ -180,13 +201,11 @@ async function syncGmailAccount(
   }
 
   const allMessageIds = Array.from(messageIds);
-  if (usedHistorySync && allMessageIds.length > maxMessages) {
-    historyIncomplete = true;
-  }
+  const fetchIds = usedHistorySync ? allMessageIds : allMessageIds.slice(0, maxMessages);
 
   const rows: Record<string, unknown>[] = [];
   let hadFetchFailure = false;
-  for (const msgId of allMessageIds.slice(0, maxMessages)) {
+  for (const msgId of fetchIds) {
     const msgRes = await fetch(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}?format=full`,
       { headers },
@@ -251,14 +270,20 @@ async function syncGmailAccount(
     .select("id", { count: "exact", head: true })
     .eq("account_id", account.id);
 
-  // Only advance the incremental history cursor when every page and message fetch succeeded completely,
-  // so no message is ever permanently skipped past startHistoryId.
-  const nextCursor =
-    usedHistorySync && (historyIncomplete || hadFetchFailure)
-      ? previousCursor
-      : hadFetchFailure && previousCursor
-        ? previousCursor
-        : candidateHistoryId;
+  // Advance incremental history cursor safely:
+  // - On any message fetch failure, preserve previousCursor so failed messages retry.
+  // - When truncated at maxMessages (historyIncomplete), advance to the highest historyId
+  //   whose full record was processed in this batch so the next sync continues forward instead
+  //   of stalling forever on previousCursor.
+  let nextCursor = candidateHistoryId;
+  if (hadFetchFailure && previousCursor) {
+    nextCursor = previousCursor;
+  } else if (usedHistorySync && historyIncomplete) {
+    const canAdvancePartial =
+      lastCompletedBatchHistoryId &&
+      (!previousCursor || BigInt(lastCompletedBatchHistoryId) > BigInt(previousCursor));
+    nextCursor = canAdvancePartial ? lastCompletedBatchHistoryId : previousCursor;
+  }
 
   await admin
     .from("user_email_accounts")
@@ -285,15 +310,10 @@ async function syncImapAccount(
   const password = await decryptToken(account.credentials_ciphertext as string | null);
   if (!host || !password) throw new Error("IMAP credentials missing — reconnect account");
 
-  const safeHost = await assertSafePublicHost(host);
   const quotedEmail = quoteImapString(email, "Email");
   const quotedPassword = quoteImapString(password, "Password");
 
-  const conn = await withTimeout(
-    Deno.connectTls({ hostname: safeHost, port }),
-    8_000,
-    `Timed out connecting to IMAP server ${safeHost}:${port}`,
-  );
+  const { conn } = await connectSafeImapTls(host, port, 8_000);
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: false });
   let tagSeq = 1;

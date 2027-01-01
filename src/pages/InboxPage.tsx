@@ -78,9 +78,7 @@ const InboxPage = () => {
   const { inboxFilter, setInboxFilter, openConnectEmail, emailInbox } = useWorkspaceNav();
   const {
     notifications,
-    unreadCount: unreadNotificationsCount,
     markRead: markNotificationRead,
-    markAllRead: markAllNotificationsRead,
   } = useInAppNotifications();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -318,11 +316,15 @@ const InboxPage = () => {
     const unreadEmailIds = items
       .filter((i): i is Extract<UnifiedInboxItem, { kind: "email" }> => i.kind === "email" && !i.isRead)
       .map((i) => i.email.id);
+    const unreadNotificationIds = items
+      .filter(
+        (i): i is Extract<UnifiedInboxItem, { kind: "notification" }> =>
+          i.kind === "notification" && !i.isRead,
+      )
+      .map((i) => i.notification.id);
     await Promise.all([
       unreadEmailIds.length ? emailInbox.markAllRead(unreadEmailIds) : Promise.resolve(),
-      inboxFilter.stream !== "emails" && unreadNotificationsCount > 0
-        ? markAllNotificationsRead()
-        : Promise.resolve(),
+      ...unreadNotificationIds.map((id) => markNotificationRead(id)),
     ]);
     toast.success("Marked all visible items as read");
   };

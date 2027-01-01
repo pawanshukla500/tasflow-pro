@@ -6,7 +6,7 @@ import {
   requireUser,
 } from "../_shared/google-oauth.ts";
 import {
-  assertSafePublicHost,
+  connectSafeImapTls,
   quoteImapString,
   withTimeout,
 } from "../_shared/imap-net.ts";
@@ -16,14 +16,12 @@ const IMAP_CONNECT_TIMEOUT_MS = 8_000;
 const IMAP_READ_TIMEOUT_MS = 8_000;
 
 async function testImapLogin(host: string, port: number, email: string, password: string): Promise<void> {
-  const safeHost = await assertSafePublicHost(host);
   const quotedEmail = quoteImapString(email, "Email");
   const quotedPassword = quoteImapString(password, "Password");
-
-  const conn = await withTimeout(
-    Deno.connectTls({ hostname: safeHost, port }),
+  const { conn, hostname: safeHost } = await connectSafeImapTls(
+    host,
+    port,
     IMAP_CONNECT_TIMEOUT_MS,
-    `Timed out connecting to IMAP server ${safeHost}:${port}`,
   );
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();

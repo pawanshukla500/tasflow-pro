@@ -200,7 +200,8 @@ const Board = () => {
     task: TaskRow,
     canDrag: boolean,
   ) => {
-    if (!canDrag || (e.pointerType === "mouse" && e.button !== 0)) return;
+    // Let touch users scroll columns smoothly; touch status moves remain accessible via the card menu.
+    if (!canDrag || e.pointerType === "touch" || (e.pointerType === "mouse" && e.button !== 0)) return;
     // Allow interactive buttons/menus inside the card to work normally on click/tap.
     if ((e.target as HTMLElement | null)?.closest("button, a, input, [role='menuitem']")) {
       return;
@@ -507,7 +508,7 @@ const Board = () => {
                       className={cn(
                         "rounded-lg border border-border/75 bg-card p-3 hover:border-primary/45 transition-colors space-y-2.5 select-none",
                         allowed.length > 0
-                          ? "touch-none cursor-grab active:cursor-grabbing"
+                          ? "touch-pan-y cursor-grab active:cursor-grabbing"
                           : "cursor-pointer",
                         isDragging && "huly-kanban-card-dragging opacity-75",
                       )}

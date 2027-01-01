@@ -468,155 +468,176 @@ const TeamPage = () => {
       .toUpperCase()
       .slice(0, 2);
 
-  const renderFormFields = (isEdit: boolean) => (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-4">
-        <div className="space-y-1.5">
-          <Label className="text-xs">Full Name *</Label>
-          <Input value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="Full name" />
-        </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs">Email *</Label>
-          <Input
-            value={formEmail}
-            onChange={(e) => setFormEmail(e.target.value)}
-            placeholder="email@company.com"
-            disabled={isEdit}
-          />
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-4">
-        <div className="space-y-1.5">
-          <Label className="text-xs">Mobile No</Label>
-          <Input
-            value={formMobile}
-            onChange={(e) => handleMobileChange(e.target.value)}
-            placeholder="+91 XXXXX XXXXX"
-          />
-        </div>
-        {!isEdit ? (
+  const renderFormFields = (isEdit: boolean) => {
+    const idPrefix = isEdit ? "edit-member" : "add-member";
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label className="text-xs">Password *</Label>
+            <Label htmlFor={`${idPrefix}-name`} className="text-xs">Full Name *</Label>
             <Input
-              type="password"
-              value={formPassword}
-              onChange={(e) => setFormPassword(e.target.value)}
-              placeholder="Temporary password"
+              id={`${idPrefix}-name`}
+              value={formName}
+              onChange={(e) => setFormName(e.target.value)}
+              placeholder="Full name"
             />
           </div>
-        ) : (
           <div className="space-y-1.5">
-            <Label className="text-xs">Position</Label>
+            <Label htmlFor={`${idPrefix}-email`} className="text-xs">Email *</Label>
             <Input
+              id={`${idPrefix}-email`}
+              value={formEmail}
+              onChange={(e) => setFormEmail(e.target.value)}
+              placeholder="email@company.com"
+              disabled={isEdit}
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label htmlFor={`${idPrefix}-mobile`} className="text-xs">Mobile No</Label>
+            <Input
+              id={`${idPrefix}-mobile`}
+              value={formMobile}
+              onChange={(e) => handleMobileChange(e.target.value)}
+              placeholder="+91 XXXXX XXXXX"
+            />
+          </div>
+          {!isEdit ? (
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-password`} className="text-xs">Password *</Label>
+              <Input
+                id={`${idPrefix}-password`}
+                type="password"
+                value={formPassword}
+                onChange={(e) => setFormPassword(e.target.value)}
+                placeholder="Temporary password"
+              />
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-position`} className="text-xs">Position</Label>
+              <Input
+                id={`${idPrefix}-position`}
+                value={formPosition}
+                onChange={(e) => setFormPosition(e.target.value)}
+                placeholder="Job title"
+              />
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label id={`${idPrefix}-role-label`} htmlFor={`${idPrefix}-role`} className="text-xs">
+              Role *
+            </Label>
+            <Select
+              value={formRole}
+              onValueChange={(v) => {
+                setFormRole(v as AppRole);
+                if (v === "department_manager" && formDept) setFormManagedDepts([formDept]);
+              }}
+            >
+              <SelectTrigger id={`${idPrefix}-role`} aria-labelledby={`${idPrefix}-role-label`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ROLE_OPTIONS.filter((r) => {
+                  if (r.value === "system_admin" || r.value === "managing_director") return isAdminOrMD;
+                  if (r.value === "hr") return isAdminOrMD || isHR;
+                  return true;
+                }).map((r) => (
+                  <SelectItem key={r.value} value={r.value}>
+                    <span className="font-medium">{r.label}</span>
+                    <span className="text-xs text-muted-foreground ml-2">({r.description})</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label id={`${idPrefix}-dept-label`} htmlFor={`${idPrefix}-dept`} className="text-xs">
+              Department {formRole === "employee" || formRole === "department_manager" ? "*" : ""}
+            </Label>
+            <Select
+              value={formDept}
+              onValueChange={(v) => {
+                setFormDept(v);
+                if (formRole === "department_manager") setFormManagedDepts([v]);
+              }}
+            >
+              <SelectTrigger id={`${idPrefix}-dept`} aria-labelledby={`${idPrefix}-dept-label`}>
+                <SelectValue
+                  placeholder={departments.length ? "Select department" : "Create a department first"}
+                />
+              </SelectTrigger>
+              <SelectContent>
+                {departments.length === 0 ? (
+                  <SelectItem value="__none__" disabled>
+                    No departments yet
+                  </SelectItem>
+                ) : (
+                  departments.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.name}
+                    </SelectItem>
+                  ))
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        {!isEdit && (
+          <div className="space-y-1.5">
+            <Label htmlFor={`${idPrefix}-position`} className="text-xs">Position</Label>
+            <Input
+              id={`${idPrefix}-position`}
               value={formPosition}
               onChange={(e) => setFormPosition(e.target.value)}
               placeholder="Job title"
             />
           </div>
         )}
-      </div>
-      <div className="grid grid-cols-2 gap-4">
-        <div className="space-y-1.5">
-          <Label className="text-xs">Role *</Label>
-          <Select
-            value={formRole}
-            onValueChange={(v) => {
-              setFormRole(v as AppRole);
-              if (v === "department_manager" && formDept) setFormManagedDepts([formDept]);
-            }}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ROLE_OPTIONS.filter((r) => {
-                if (r.value === "system_admin" || r.value === "managing_director") return isAdminOrMD;
-                if (r.value === "hr") return isAdminOrMD || isHR;
-                return true;
-              }).map((r) => (
-                <SelectItem key={r.value} value={r.value}>
-                  <span className="font-medium">{r.label}</span>
-                  <span className="text-xs text-muted-foreground ml-2">({r.description})</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs">
-            Department {formRole === "employee" || formRole === "department_manager" ? "*" : ""}
-          </Label>
-          <Select
-            value={formDept}
-            onValueChange={(v) => {
-              setFormDept(v);
-              if (formRole === "department_manager") setFormManagedDepts([v]);
-            }}
-          >
-            <SelectTrigger>
-              <SelectValue
-                placeholder={departments.length ? "Select department" : "Create a department first"}
-              />
-            </SelectTrigger>
-            <SelectContent>
-              {departments.length === 0 ? (
-                <SelectItem value="__none__" disabled>
-                  No departments yet
-                </SelectItem>
-              ) : (
-                departments.map((d) => (
-                  <SelectItem key={d.id} value={d.id}>
+        {formRole === "department_manager" && formDept && (
+          <p className="text-xs text-muted-foreground">
+            This user will manage: {departments.find((d) => d.id === formDept)?.name}
+          </p>
+        )}
+        {formRole === "department_manager" && !formDept && (
+          <div className="space-y-2" role="group" aria-labelledby={`${idPrefix}-managed-depts-label`}>
+            <Label id={`${idPrefix}-managed-depts-label`} className="text-xs">
+              Manages Departments
+            </Label>
+            <div className="flex flex-wrap gap-2">
+              {departments.map((d) => {
+                const selected = formManagedDepts.includes(d.id);
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    aria-pressed={selected}
+                    className={cn(
+                      "px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer",
+                      selected
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-muted text-muted-foreground border-border hover:border-primary",
+                    )}
+                    onClick={() =>
+                      setFormManagedDepts((prev) =>
+                        prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id],
+                      )
+                    }
+                  >
                     {d.name}
-                  </SelectItem>
-                ))
-              )}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-      {!isEdit && (
-        <div className="space-y-1.5">
-          <Label className="text-xs">Position</Label>
-          <Input
-            value={formPosition}
-            onChange={(e) => setFormPosition(e.target.value)}
-            placeholder="Job title"
-          />
-        </div>
-      )}
-      {formRole === "department_manager" && formDept && (
-        <p className="text-xs text-muted-foreground">
-          This user will manage: {departments.find((d) => d.id === formDept)?.name}
-        </p>
-      )}
-      {formRole === "department_manager" && !formDept && (
-        <div className="space-y-2">
-          <Label className="text-xs">Manages Departments</Label>
-          <div className="flex flex-wrap gap-2">
-            {departments.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                className={cn(
-                  "px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer",
-                  formManagedDepts.includes(d.id)
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "bg-muted text-muted-foreground border-border hover:border-primary",
-                )}
-                onClick={() =>
-                  setFormManagedDepts((prev) =>
-                    prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id],
-                  )
-                }
-              >
-                {d.name}
-              </button>
-            ))}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
+        )}
+      </div>
+    );
+  };
 
   if (!accessScope.canViewTeam) {
     return (

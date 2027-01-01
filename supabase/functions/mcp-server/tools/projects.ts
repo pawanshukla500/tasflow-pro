@@ -76,23 +76,34 @@ export async function resolveProjectRef(
       .from("projects")
       .select("*")
       .ilike("identifier", projectIdentifier)
-      .limit(1)
-      .maybeSingle();
-    if (!error && data) return data as Record<string, unknown>;
+      .limit(2);
+    if (!error && data && data.length > 1) {
+      const options = data.map((r) => `${r.name} (${r.id})`).join(", ");
+      throw new Error(
+        `Multiple projects match identifier "${projectIdentifier}": ${options}. Pass an exact project_id instead.`,
+      );
+    }
+    if (!error && data && data.length === 1) return data[0] as Record<string, unknown>;
     if (error && !/identifier|42703/i.test(error.message)) {
       throw new Error(error.message);
     }
-    // Fallback when identifier column isn't populated: match derived key
+    // Fallback when identifier column isn't populated: match derived key cleanly and reject ambiguity
     const { data: allRows, error: allErr } = await client
       .from("projects")
       .select("*")
       .order("created_at", { ascending: false })
       .limit(200);
     if (allErr) throw new Error(allErr.message);
-    const matched = (allRows || []).find(
+    const matches = (allRows || []).filter(
       (r) => deriveProjectKey(String(r.name || ""), r.identifier as string | null | undefined) === projectIdentifier,
     );
-    if (matched) return matched as Record<string, unknown>;
+    if (matches.length > 1) {
+      const options = matches.slice(0, 4).map((r) => `${r.name} (${r.id})`).join(", ");
+      throw new Error(
+        `Multiple projects match identifier "${projectIdentifier}": ${options}. Pass an exact project_id instead.`,
+      );
+    }
+    if (matches.length === 1) return matches[0] as Record<string, unknown>;
     throw new Error(`Project not found for identifier: ${projectIdentifier}`);
   }
 
@@ -101,18 +112,24 @@ export async function resolveProjectRef(
       .from("projects")
       .select("*")
       .ilike("name", projectName)
-      .limit(1)
-      .maybeSingle();
+      .limit(2);
     if (error) throw new Error(error.message);
-    if (data) return data as Record<string, unknown>;
+    if (data && data.length > 1) {
+      const options = data.map((r) => `${r.name} (${r.id})`).join(", ");
+      throw new Error(`Multiple projects match name "${projectName}": ${options}. Pass an exact project_id instead.`);
+    }
+    if (data && data.length === 1) return data[0] as Record<string, unknown>;
     const { data: fuzzy, error: fuzzyErr } = await client
       .from("projects")
       .select("*")
       .ilike("name", `%${projectName}%`)
-      .limit(1)
-      .maybeSingle();
+      .limit(2);
     if (fuzzyErr) throw new Error(fuzzyErr.message);
-    if (fuzzy) return fuzzy as Record<string, unknown>;
+    if (fuzzy && fuzzy.length > 1) {
+      const options = fuzzy.map((r) => `${r.name} (${r.id})`).join(", ");
+      throw new Error(`Multiple projects match "${projectName}": ${options}. Pass an exact project_id instead.`);
+    }
+    if (fuzzy && fuzzy.length === 1) return fuzzy[0] as Record<string, unknown>;
     throw new Error(`Project not found matching name: ${projectName}`);
   }
 
@@ -661,12 +678,16 @@ export const projectTools: McpTool[] = [
       const projectId = String(project.id);
       const deleteTasks = Boolean(args.delete_tasks);
 
+      // Capture task IDs first, then delete the project BEFORE deleting tasks so a denied
+      // project deletion can never cause irreversible task loss.
+      let taskIdsToDelete: string[] = [];
       if (deleteTasks) {
-        const { error: taskErr } = await client
+        const { data: taskRows, error: listErr } = await client
           .from("tasks")
-          .delete()
+          .select("id")
           .eq("project_id", projectId);
-        if (taskErr) throw new Error(taskErr.message);
+        if (listErr) throw new Error(listErr.message);
+        taskIdsToDelete = (taskRows || []).map((row) => String(row.id));
       }
 
       const { data, error } = await client
@@ -677,6 +698,15 @@ export const projectTools: McpTool[] = [
       if (error) throw new Error(error.message);
       if (!data || data.length === 0) {
         throw new Error("Project could not be deleted. Check that you are the creator, org admin, or Director.");
+      }
+
+      if (taskIdsToDelete.length > 0) {
+        const CHUNK = 100;
+        for (let i = 0; i < taskIdsToDelete.length; i += CHUNK) {
+          const slice = taskIdsToDelete.slice(i, i + CHUNK);
+          const { error: taskErr } = await client.from("tasks").delete().in("id", slice);
+          if (taskErr) throw new Error(taskErr.message);
+        }
       }
       return {
         deleted: true,

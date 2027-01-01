@@ -283,12 +283,16 @@ export async function deleteProject(
   const projectId = id.trim();
   if (!projectId) throw new Error("Project ID is required");
 
+  // Capture task IDs before deleting the project (project delete sets tasks.project_id = NULL),
+  // but NEVER delete tasks until the project deletion itself is authorized and confirmed.
+  let taskIdsToDelete: string[] = [];
   if (options.deleteTasks) {
-    const { error: tasksErr } = await supabase
+    const { data: taskRows, error: listErr } = await supabase
       .from("tasks")
-      .delete()
+      .select("id")
       .eq("project_id", projectId);
-    if (tasksErr) throw tasksErr;
+    if (listErr) throw listErr;
+    taskIdsToDelete = (taskRows || []).map((row) => String(row.id));
   }
 
   const { data, error } = await supabase
@@ -299,6 +303,15 @@ export async function deleteProject(
   if (error) throw error;
   if (!data || data.length === 0) {
     throw new Error("Project could not be deleted. Only creators, org admins, or Directors can permanently delete a project.");
+  }
+
+  if (taskIdsToDelete.length > 0) {
+    const CHUNK = 100;
+    for (let i = 0; i < taskIdsToDelete.length; i += CHUNK) {
+      const slice = taskIdsToDelete.slice(i, i + CHUNK);
+      const { error: delErr } = await supabase.from("tasks").delete().in("id", slice);
+      if (delErr) throw delErr;
+    }
   }
   removeLocalProjectMeta(projectId);
 }
