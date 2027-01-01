@@ -391,7 +391,9 @@ Deno.serve(async (req) => {
       const rows = (postgresTables[col] || [])
         .filter((r): r is Record<string, unknown> & { id: string } => typeof r.id === "string")
         .map(sanitizeRowForFirestore);
-      const mirrorRes = await mirrorCollectionToFirestore(accessToken, projectId, col, rows);
+      const mirrorRes = await mirrorCollectionToFirestore(accessToken, projectId, col, rows, {
+        pruneStale: true,
+      });
       if (mirrorRes.status === "not_provisioned") {
         throw new Error(
           `Firebase Firestore database is not provisioned for project "${projectId}"; cannot mark Firebase backup verified.`,

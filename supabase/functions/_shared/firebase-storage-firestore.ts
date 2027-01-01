@@ -270,27 +270,76 @@ export async function mirrorCollectionToFirestore(
   projectId: string,
   collectionName: string,
   rows: Array<Record<string, unknown> & { id: string }>,
-): Promise<{ status: "synced" | "not_provisioned" | "error"; written: number; error?: string }> {
-  if (rows.length === 0) return { status: "synced", written: 0 };
+  options?: { pruneStale?: boolean },
+): Promise<{ status: "synced" | "not_provisioned" | "error"; written: number; deleted?: number; error?: string }> {
   const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`;
   const commitUrl = `${base}:commit`;
 
+  const allWrites: Array<Record<string, unknown>> = rows.map((row) => {
+    const fields: Record<string, FirestoreValue> = {};
+    for (const [k, v] of Object.entries(row)) {
+      if (v !== undefined) fields[k] = toFirestoreValue(v);
+    }
+    return {
+      update: {
+        name: `projects/${projectId}/databases/(default)/documents/${collectionName}/${encodeURIComponent(String(row.id))}`,
+        fields,
+      },
+    };
+  });
+
+  let deleted = 0;
+  if (options?.pruneStale) {
+    const activeIds = new Set(rows.map((r) => encodeURIComponent(String(r.id))));
+    let pageToken: string | undefined;
+    while (true) {
+      const url = new URL(`${base}/${encodeURIComponent(collectionName)}`);
+      url.searchParams.set("pageSize", "300");
+      url.searchParams.set("mask.fieldPaths", "__name__");
+      if (pageToken) url.searchParams.set("pageToken", pageToken);
+      const listRes = await fetch(url.toString(), {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (listRes.status === 404) {
+        return {
+          status: "not_provisioned",
+          written: 0,
+          deleted: 0,
+          error: "Firebase Firestore (default) database is not enabled in Firebase Console yet",
+        };
+      }
+      if (!listRes.ok) {
+        const errText = await listRes.text();
+        if (/NOT_FOUND|database \(default\) does not exist|Cloud Firestore API has not been used/i.test(errText)) {
+          return { status: "not_provisioned", written: 0, deleted: 0, error: errText.slice(0, 240) };
+        }
+        return {
+          status: "error",
+          written: 0,
+          deleted: 0,
+          error: `Firestore list failed [${listRes.status}]: ${errText.slice(0, 240)}`,
+        };
+      }
+      const payload = await listRes.json();
+      for (const doc of (payload.documents as Array<{ name?: string }> | undefined) || []) {
+        const docName = String(doc.name || "");
+        const docId = docName.split("/").pop() || "";
+        if (docName && !activeIds.has(docId)) {
+          allWrites.push({ delete: docName });
+          deleted += 1;
+        }
+      }
+      pageToken = payload.nextPageToken ? String(payload.nextPageToken) : undefined;
+      if (!pageToken) break;
+    }
+  }
+
+  if (allWrites.length === 0) return { status: "synced", written: 0, deleted: 0 };
+
   let written = 0;
   const BATCH_SIZE = 300;
-  for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-    const slice = rows.slice(i, i + BATCH_SIZE);
-    const writes = slice.map((row) => {
-      const fields: Record<string, FirestoreValue> = {};
-      for (const [k, v] of Object.entries(row)) {
-        if (v !== undefined) fields[k] = toFirestoreValue(v);
-      }
-      return {
-        update: {
-          name: `projects/${projectId}/databases/(default)/documents/${collectionName}/${encodeURIComponent(String(row.id))}`,
-          fields,
-        },
-      };
-    });
+  for (let i = 0; i < allWrites.length; i += BATCH_SIZE) {
+    const writes = allWrites.slice(i, i + BATCH_SIZE);
 
     const res = await fetch(commitUrl, {
       method: "POST",
@@ -305,20 +354,21 @@ export async function mirrorCollectionToFirestore(
       return {
         status: "not_provisioned",
         written,
+        deleted,
         error: "Firebase Firestore (default) database is not enabled in Firebase Console yet",
       };
     }
     if (!res.ok) {
       const errText = await res.text();
       if (/NOT_FOUND|database \(default\) does not exist|Cloud Firestore API has not been used/i.test(errText)) {
-        return { status: "not_provisioned", written, error: errText.slice(0, 240) };
+        return { status: "not_provisioned", written, deleted, error: errText.slice(0, 240) };
       }
-      return { status: "error", written, error: `Firestore commit failed [${res.status}]: ${errText.slice(0, 240)}` };
+      return { status: "error", written, deleted, error: `Firestore commit failed [${res.status}]: ${errText.slice(0, 240)}` };
     }
-    written += slice.length;
+    written += writes.filter((w) => "update" in w).length;
   }
 
-  return { status: "synced", written };
+  return { status: "synced", written, deleted };
 }
 
 /**
