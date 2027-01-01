@@ -44,7 +44,7 @@ export function ProjectSectionsEditor({
             aria-expanded={open}
           >
             <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")} aria-hidden />
-            Sections · {sections.length}
+            Sections {sections.length}
           </button>
         </CollapsibleTrigger>
         <form
@@ -73,7 +73,7 @@ export function ProjectSectionsEditor({
             <p className="text-[13px] text-muted-foreground">Loading sections…</p>
           ) : sections.length === 0 ? (
             <p className="text-[13px] text-muted-foreground py-1">
-              No sections yet. Tasks stay in status columns and can look up a section.
+              No sections yet. Tasks stay in the process and can be grouped into a section.
             </p>
           ) : (
             <ol className="space-y-1">

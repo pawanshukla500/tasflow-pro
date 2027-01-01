@@ -56,7 +56,7 @@ export function CreateProjectDialog({ open, onOpenChange, project, onSaved }: Cr
   const [lifecycleStatus, setLifecycleStatus] = useState<ProjectLifecycleStatus>("created");
   const [healthStatus, setHealthStatus] = useState<ProjectHealthStatus>("on_track");
   const [departmentId, setDepartmentId] = useState("");
-  const [defaultView, setDefaultView] = useState<ProjectView>("overview");
+  const [defaultView, setDefaultView] = useState<ProjectView>("board");
   const [flowMode, setFlowMode] = useState<ProjectFlowMode>("parallel");
   const [startDate, setStartDate] = useState("");
   const [dueDate, setDueDate] = useState("");
@@ -78,7 +78,7 @@ export function CreateProjectDialog({ open, onOpenChange, project, onSaved }: Cr
     setLifecycleStatus(normalizeProjectLifecycleStatus(project?.lifecycle_status));
     setHealthStatus(normalizeProjectHealth(project?.health_status));
     setDepartmentId(project?.department_id || "");
-    setDefaultView(project?.default_view || "overview");
+    setDefaultView(project?.default_view || "board");
     setFlowMode(project?.flow_mode || "parallel");
     setStartDate(project?.start_date || "");
     setDueDate(project?.due_date || "");
@@ -242,7 +242,6 @@ export function CreateProjectDialog({ open, onOpenChange, project, onSaved }: Cr
               className="resize-none text-sm"
             />
           </div>
-
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs">Health Status</Label>

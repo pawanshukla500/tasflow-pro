@@ -42,6 +42,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useAccessScope } from "@/hooks/useAccessScope";
 import { ScopeBanner } from "@/components/ScopeBanner";
 import { ProjectBadge } from "@/components/ProjectBadge";
+import { AssigneeDisplay, TaskPriorityBadge } from "@/components/task/TaskPresentation";
 import { useProjects } from "@/hooks/useProjects";
 import {
   allowedStatusesForUser,
@@ -165,14 +166,6 @@ const Board = () => {
   }, [inspectTask, tasks]);
 
   const today = todayIST();
-  const getInitials = (name: string) =>
-    name
-      .split(" ")
-      .map((n) => n[0])
-      .join("")
-      .toUpperCase()
-      .slice(0, 2);
-
   const getTask = (id: string) => tasks.find((t) => t.id === id);
 
   const canMoveToStatus = (task: TaskRow, newStatus: string) =>
@@ -630,30 +623,8 @@ const Board = () => {
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/45">
-                        <div className="flex items-center gap-1 min-w-0">
-                          {task.assignees.slice(0, 3).map((a) => (
-                            <span
-                              key={a.user_id}
-                              title={a.name}
-                              className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary/18 text-primary text-[9px] font-semibold"
-                            >
-                              {getInitials(a.name)}
-                            </span>
-                          ))}
-                          {task.assignees.length > 3 && (
-                            <span
-                              title={task.assignees
-                                .slice(3)
-                                .map((a) => a.name)
-                                .join(", ")}
-                              className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1 text-[9px] font-mono-num font-semibold text-muted-foreground"
-                            >
-                              +{task.assignees.length - 3}
-                            </span>
-                          )}
-                          {task.assignees.length === 0 && (
-                            <span className="text-[10px] text-muted-foreground">Unassigned</span>
-                          )}
+                        <div className="min-w-0 flex-1">
+                          <AssigneeDisplay assignees={task.assignees} />
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
@@ -701,7 +672,7 @@ const Board = () => {
       {showCreate && (
         <CreateTaskModal
           onClose={() => setShowCreate(false)}
-          onCreated={fetchTasks}
+          onCreated={() => void fetchTasks()}
           initialStatus={createStatus}
         />
       )}

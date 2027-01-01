@@ -10,6 +10,7 @@ const SYSTEM = [
   "You help a team write clearer task text.",
   "Use only facts present in the input. Do not invent deadlines, owners, numbers, or decisions.",
   "Keep the writer's language. Be concise.",
+  "Return only the JSON object described by the schema.",
 ].join(" ");
 
 function clip(value: unknown, max: number): string {
@@ -100,7 +101,7 @@ Deno.serve(async (req) => {
         required: ["message"],
         additionalProperties: false,
       },
-      maxCompletionTokens: 300,
+      maxCompletionTokens: 500,
     });
     const parsed = JSON.parse(text) as { message?: string };
     const message = clip(parsed.message, 500);
@@ -108,6 +109,7 @@ Deno.serve(async (req) => {
     return json({ message, model: model || MUSE_MODEL });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Task assist failed";
+    console.error(`task-assist failed: ${message.slice(0, 300)}`);
     const status = message === "Not authenticated" || message === "Missing auth" ? 401 : 500;
     return json({ error: message }, status);
   }

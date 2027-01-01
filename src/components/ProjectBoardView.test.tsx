@@ -44,11 +44,13 @@ describe("ProjectBoardView", () => {
       />,
     );
 
-    expect(screen.getByText("To Do")).toBeInTheDocument();
+    expect(screen.getAllByText("To Do").length).toBeGreaterThan(0);
     expect(screen.getByText("In Progress")).toBeInTheDocument();
     expect(screen.getByText("Pending Review")).toBeInTheDocument();
-    expect(screen.getByText("Done")).toBeInTheDocument();
-    expect(screen.getByText("Blocked")).toBeInTheDocument();
+    expect(screen.getAllByText("Done").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Blocked").length).toBeGreaterThan(0);
+    expect(screen.getByText("Start work")).toBeInTheDocument();
+    expect(screen.getByText("Submit for review")).toBeInTheDocument();
     expect(screen.getByText("Invoice")).toBeInTheDocument();
     expect(screen.getByText("4h")).toBeInTheDocument();
     expect(screen.getByText("Review pack")).toBeInTheDocument();

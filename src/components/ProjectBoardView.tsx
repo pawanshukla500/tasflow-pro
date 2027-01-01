@@ -1,17 +1,19 @@
 import { useState, type MutableRefObject } from "react";
-import { Calendar, MessageSquare, Plus } from "lucide-react";
+import { ArrowRight, Calendar, MessageSquare, Plus } from "lucide-react";
 import type { TaskRow } from "@/hooks/useTasks";
 import { useAuth } from "@/contexts/AuthContext";
 import { allowedStatusesForUser } from "@/lib/taskPermissions";
 import {
   PROJECT_BOARD_COLUMNS,
   taskMatchesStatus,
+  taskProcessTransition,
   type ProjectPipelineStatus,
 } from "@/lib/projectPipeline";
 import { HulyStatusIcon, MiniProgressRing } from "@/components/HulyIcons";
 import { formatIssueKey, taskPriorityToTier } from "@/lib/hulyTracker";
 import { todayIST, formatDateIST } from "@/lib/time";
 import { formatHours } from "@/lib/projectBudget";
+import { AssigneeDisplay } from "@/components/task/TaskPresentation";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -23,6 +25,7 @@ interface ProjectBoardViewProps {
   onCreateInStatus: (status: ProjectPipelineStatus) => void;
   onOpenTask: (task: TaskRow) => void;
   onMoveTask: (taskId: string, status: ProjectPipelineStatus) => Promise<unknown>;
+  onFocusStatus?: (status: ProjectPipelineStatus) => void;
   sectionTitles?: Record<string, string>;
 }
 
@@ -77,6 +80,7 @@ export function ProjectBoardView({
   onCreateInStatus,
   onOpenTask,
   onMoveTask,
+  onFocusStatus,
   sectionTitles = {},
 }: ProjectBoardViewProps) {
   const { user, isAdminOrMD, managedDepartments } = useAuth();
@@ -121,16 +125,24 @@ export function ProjectBoardView({
     await onMoveTask(taskId, newStatus);
   };
 
+  const focusState = (status: ProjectPipelineStatus) => {
+    onFocusStatus?.(status);
+    document.getElementById(`project-step-${status}`)?.scrollIntoView({ block: "nearest" });
+  };
+
   return (
     <div className="flex gap-3 overflow-x-auto overflow-y-hidden flex-1 min-h-0 pb-1">
-      {PROJECT_BOARD_COLUMNS.map((col) => {
+      {PROJECT_BOARD_COLUMNS.map((col, index) => {
         const colTasks = tasks.filter((t) => taskMatchesStatus(t.status, col.status));
         const isOver = dragOverCol === col.status;
         const isFocused = focusStatus === col.status;
+        const nextCol = PROJECT_BOARD_COLUMNS[index + 1];
+        const transitionLabel = nextCol ? taskProcessTransition(col.status) : null;
         return (
-          <div
+          <section
             key={col.status}
             id={`project-step-${col.status}`}
+            aria-label={col.label}
             ref={(el) => {
               columnRefs.current[col.status] = el;
             }}
@@ -155,20 +167,33 @@ export function ProjectBoardView({
             onDrop={(e) => void handleDrop(e, col.status)}
           >
             {/* Huly Column Header (colored dot + title + count) */}
-            <div className="flex items-center gap-2 px-3 pt-2.5 pb-2 shrink-0">
+            <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5 shrink-0">
               <span
                 aria-hidden="true"
                 className={cn("h-2 w-2 rounded-full shrink-0", COLUMN_DOT_CLASS[col.status])}
               />
-              <p className="text-[12.5px] font-semibold text-foreground leading-tight truncate">
+              <button
+                type="button"
+                onClick={() => focusState(col.status)}
+                className="text-[12.5px] font-semibold text-foreground leading-tight truncate text-left cursor-pointer hover:text-primary"
+              >
                 {col.label}
-              </p>
+              </button>
               <span className="text-[11px] font-mono-num text-muted-foreground tabular-nums">
                 {colTasks.length}
               </span>
+              {transitionLabel && nextCol && (
+                <span
+                  className="ml-auto hidden sm:inline-flex items-center gap-0.5 text-[10px] text-muted-foreground/85 truncate"
+                  title={`${transitionLabel} to ${nextCol.label}`}
+                >
+                  <span className="truncate">{transitionLabel}</span>
+                  <ArrowRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                </span>
+              )}
             </div>
 
-            {/* Full-width Huly `+` quick-add bar (Image #1 signature) */}
+            {/* Full-width Huly `+` quick-add bar */}
             <div className="px-2 pb-2 shrink-0">
               <button
                 type="button"
@@ -208,7 +233,7 @@ export function ProjectBoardView({
                     onDragEnd={handleDragEnd}
                     onClick={() => onOpenTask(task)}
                     className={cn(
-                      "rounded-lg border border-border/75 bg-card p-3 w-full text-left hover:border-primary/45 transition-colors duration-150 space-y-2.5",
+                      "rounded-lg border border-border/75 bg-card p-3 w-full text-left hover:border-primary/45 transition-colors duration-150 space-y-2",
                       allowed.length > 0 ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
                       isDragging && "huly-kanban-card-dragging opacity-75",
                     )}
@@ -218,7 +243,7 @@ export function ProjectBoardView({
                       {task.title}
                     </p>
 
-                    {/* Pastel Tag Pills Row (Image #1 Low / Devops / QA rhythm) */}
+                    {/* Pastel Tag Pills Row */}
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className={cn(
@@ -235,7 +260,7 @@ export function ProjectBoardView({
                       )}
                     </div>
 
-                    {/* Progress Ring (when completion or logged/estimated hours exist) + Issue Key + Hours */}
+                    {/* Progress Ring + Issue Key + Hours */}
                     <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                       <div className="inline-flex items-center gap-1.5 min-w-0">
                         {pct !== null ? (
@@ -257,25 +282,13 @@ export function ProjectBoardView({
                       )}
                     </div>
 
-                    {/* Bottom Avatar Stack + Metadata Footer */}
+                    {/* Bottom Assignee + Metadata Footer */}
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/45">
-                      <div className="flex items-center gap-1">
-                        {task.assignees.length > 0 ? (
-                          task.assignees.slice(0, 3).map((a) => (
-                            <span
-                              key={a.user_id}
-                              title={a.name}
-                              className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary/18 text-primary text-[9px] font-semibold"
-                            >
-                              {initialsOf(a.name)}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-[10px] text-muted-foreground">Unassigned</span>
-                        )}
+                      <div className="min-w-0 flex-1">
+                        <AssigneeDisplay assignees={task.assignees} />
                       </div>
 
-                      <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                      <div className="flex items-center gap-2 text-[10px] text-muted-foreground shrink-0">
                         {(task.comment_count ?? 0) > 0 && (
                           <span className="inline-flex items-center gap-0.5 font-mono-num">
                             <MessageSquare className="h-3 w-3" />
@@ -311,7 +324,7 @@ export function ProjectBoardView({
                 </div>
               )}
             </div>
-          </div>
+          </section>
         );
       })}
     </div>

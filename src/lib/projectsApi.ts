@@ -114,6 +114,7 @@ export async function createProject(input: ProjectWrite): Promise<ProjectRow> {
   const identifier = deriveProjectIdentifier(input.name, input.identifier);
   const health = normalizeProjectHealth(input.health_status);
   const lifecycle = normalizeProjectLifecycleStatus(input.lifecycle_status);
+  const dbView: ProjectView = isProjectView(input.default_view) ? input.default_view : "board";
   const basePayload: Record<string, unknown> = {
     name: input.name.trim(),
     description: input.description?.trim() || null,
@@ -121,7 +122,7 @@ export async function createProject(input: ProjectWrite): Promise<ProjectRow> {
     color: input.color || "#3364E2",
     department_id: input.department_id || null,
     status: input.status || "active",
-    default_view: input.default_view || "overview",
+    default_view: dbView,
     flow_mode: input.flow_mode || "parallel",
     start_date: input.start_date || null,
     due_date: input.due_date || null,

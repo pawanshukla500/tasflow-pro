@@ -106,6 +106,9 @@ const DevTaskDiscussionPreview = import.meta.env.DEV
 const DevWorkspacePreview = import.meta.env.DEV
   ? lazy(() => import("./pages/DevWorkspacePreview"))
   : null;
+const DevWorkloadPreview = import.meta.env.DEV
+  ? lazy(() => import("./pages/DevWorkloadPreview"))
+  : null;
 
 // Notifications are not needed for first paint — load after shell
 const ActivityNotifications = lazy(() => import("./components/ActivityNotifications"));
@@ -194,6 +197,12 @@ const AppRoutes = () => (
         )}
         {DevWorkspacePreview && (
           <Route path="/__dev__/workspace/*" element={<DevWorkspacePreview />} />
+        )}
+        {DevWorkloadPreview && (
+          <Route path="/__dev__/workload" element={<DevWorkloadPreview />} />
+        )}
+        {import.meta.env.DEV && (
+          <Route path="/__dev__/project" element={<ProjectDetailPage />} />
         )}
         <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
           <Route path="/" element={<Dashboard />} />

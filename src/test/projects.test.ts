@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isProjectView,
+  isProjectTab,
   isProjectDetailPath,
   projectProgress,
   remapRetiredInboxPath,
@@ -25,7 +26,18 @@ describe("isProjectView", () => {
       expect(isProjectView(view)).toBe(true);
     }
     expect(isProjectView("inbox")).toBe(false);
+    expect(isProjectView("overview")).toBe(false);
+    expect(isProjectView("members")).toBe(false);
     expect(isProjectView(undefined)).toBe(false);
+  });
+});
+
+describe("isProjectTab", () => {
+  it("accepts overview and members without treating them as a saved default view", () => {
+    expect(isProjectTab("overview")).toBe(true);
+    expect(isProjectTab("members")).toBe(true);
+    expect(isProjectTab("list")).toBe(true);
+    expect(isProjectTab("inbox")).toBe(false);
   });
 });
 

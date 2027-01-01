@@ -67,6 +67,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { HomeKpiCard } from "@/components/HomeKpiCard";
+import { TaskPriorityBadge, TaskStatusBadge, TaskWorkloadRow, WorkloadOverview } from "@/components/task/TaskPresentation";
+import { PROJECT_BOARD_COLUMNS, countTasksByStatus } from "@/lib/projectPipeline";
+import { TASK_STATUS_LABELS } from "@/lib/taskPermissions";
+import { TASK_STATUS_CHART_COLORS } from "@/lib/taskWorkload";
 import { cn } from "@/lib/utils";
 
 type Scope = "all" | "my_department" | "assigned_to_me" | "assigned_by_me";
@@ -171,15 +175,6 @@ const statusLabels: Record<string, string> = {
   blocked: "Blocked",
 };
 
-const statusTokenColors: Record<string, string> = {
-  todo: "hsl(var(--muted-foreground))",
-  in_progress: "hsl(var(--primary))",
-  pending_review: "hsl(var(--warning))",
-  in_review: "hsl(var(--warning))",
-  done: "hsl(var(--success))",
-  blocked: "hsl(var(--destructive))",
-};
-
 const statusBadgeClasses: Record<string, string> = {
   todo: "bg-muted text-muted-foreground",
   in_progress: "bg-primary/12 text-primary",
@@ -188,7 +183,6 @@ const statusBadgeClasses: Record<string, string> = {
   done: "bg-success/12 text-success",
   blocked: "bg-destructive/12 text-destructive",
 };
-
 const workflowStatusStyle: Record<string, string> = {
   active: "bg-primary/10 text-primary",
   completed: "bg-success/10 text-success",
@@ -374,20 +368,15 @@ const Dashboard = () => {
       };
     }, [tasks, today]);
 
-  const statusData = useMemo(
-    () =>
-      ["todo", "in_progress", "pending_review", "done", "blocked"]
-        .map((s) => ({
-          key: s,
-          name: statusLabels[s],
-          value: tasks.filter(
-            (t) => t.status === s || (s === "pending_review" && t.status === "in_review"),
-          ).length,
-          color: statusTokenColors[s],
-        }))
-        .filter((s) => s.value > 0),
-    [tasks],
-  );
+  const statusData = useMemo(() => {
+    const counts = countTasksByStatus(tasks);
+    return PROJECT_BOARD_COLUMNS.map((col) => ({
+      key: col.status,
+      name: col.label,
+      value: counts[col.status],
+      color: TASK_STATUS_CHART_COLORS[col.status],
+    })).filter((s) => s.value > 0);
+  }, [tasks]);
 
   const lifecycleSummary = useMemo(() => {
     return {
@@ -477,17 +466,23 @@ const Dashboard = () => {
       .slice(0, 2);
 
   const handleExport = () => {
+    const cell = (value: string) => {
+      const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const csv = [
-      ["Title", "Status", "Priority", "Due Date", "Department"].join(","),
-      ...tasks.map((t) =>
-        [
-          `"${t.title}"`,
-          statusLabels[t.status] || t.status,
-          t.priority,
-          t.due_date || "",
-          t.department_name || "",
-        ].join(","),
-      ),
+      ["Title", "Status", "Priority", "Due Date", "Project", "Assignees", "Assigned By", "Updated", "Department"].join(","),
+      ...tasks.map((t) => [
+        cell(t.title),
+        cell(TASK_STATUS_LABELS[t.status] || t.status),
+        cell(t.priority),
+        cell(t.due_date || ""),
+        cell(t.project_name || ""),
+        cell(t.assignees.map((a) => a.name).join("; ") || "Unassigned"),
+        cell(t.creator_name || ""),
+        t.updated_at || "",
+        cell(t.department_name || ""),
+      ].join(",")),
     ].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -1288,6 +1283,7 @@ const Dashboard = () => {
                         <div
                           key={a.user_id}
                           className="w-6 h-6 rounded-full bg-primary/15 text-primary flex items-center justify-center text-[9px] font-semibold border border-card"
+                          title={a.name}
                         >
                           {getInitials(a.name)}
                         </div>
@@ -1302,7 +1298,7 @@ const Dashboard = () => {
       </div>
 
       {showCreate && (
-        <CreateTaskModal onClose={() => setShowCreate(false)} onCreated={fetchTasks} />
+        <CreateTaskModal onClose={() => setShowCreate(false)} onCreated={() => void fetchTasks()} />
       )}
       {editingTask && (
         <EditTaskModal

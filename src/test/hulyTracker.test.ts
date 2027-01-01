@@ -19,7 +19,7 @@ function makeProject(overrides: Partial<ProjectRow> & { id: string; name: string
     icon: "🚀",
     color: "#3364E2",
     status: "active",
-    default_view: "overview",
+    default_view: "board",
     flow_mode: "parallel",
     start_date: null,
     due_date: null,

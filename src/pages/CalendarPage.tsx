@@ -26,10 +26,11 @@ import {
   type GoogleCalendarEvent,
 } from "@/lib/googleIntegration";
 import { cn } from "@/lib/utils";
+import { TaskCalendarChip, TaskMetaLine, TaskStatusBadge } from "@/components/task/TaskPresentation";
+import { isIncompleteOverdue } from "@/lib/projectPipeline";
 import { toast } from "sonner";
 
 type CalendarViewMode = "time_blocking" | "team_planner" | "month";
-
 function istMonth(now = new Date()) {
   const parts = partsIST(now);
   return { year: parts.year, month: parts.month - 1 };
@@ -253,7 +254,6 @@ const CalendarPage = () => {
                 </Button>
               </div>
             </div>
-
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]">
               <div className="huly-panel overflow-hidden">
                 <div className="grid grid-cols-7 huly-list-subheader">
@@ -283,6 +283,7 @@ const CalendarPage = () => {
                     );
                     const isToday = dateStr === today;
                     const isSelected = dateStr === selectedDate;
+                    const hasOverdue = dayTasks.some((task) => isIncompleteOverdue(task, today));
                     return (
                       <button
                         key={i}
@@ -300,20 +301,16 @@ const CalendarPage = () => {
                             "text-xs inline-flex items-center justify-center w-6 h-6 rounded-full font-mono-num",
                             isToday
                               ? "bg-primary text-primary-foreground font-semibold"
-                              : "text-foreground",
+                              : hasOverdue
+                                ? "text-destructive font-semibold"
+                                : "text-foreground",
                           )}
                         >
                           {day}
                         </span>
                         <div className="mt-1 space-y-0.5">
                           {dayTasks.slice(0, 2).map((t) => (
-                            <span
-                              key={t.id}
-                              className="flex items-center gap-1 w-full text-left text-[10px] px-1 py-0.5 rounded bg-muted/80 text-foreground truncate"
-                            >
-                              <HulyPriorityIcon priority={t.priority} className="h-2.5 w-2.5" />
-                              <span className="truncate">{t.title}</span>
-                            </span>
+                            <TaskCalendarChip key={t.id} task={t} today={today} />
                           ))}
                           {dayMeetings.length + dayTasks.length > 2 && (
                             <span className="block text-[10px] text-muted-foreground px-1 font-mono-num">
@@ -368,10 +365,16 @@ const CalendarPage = () => {
                         key={task.id}
                         type="button"
                         onClick={() => setOpenTask(task)}
-                        className="w-full text-left text-xs px-3 py-2 rounded-md border border-border bg-background hover:border-primary/40 flex items-center gap-2 cursor-pointer"
+                        className="w-full text-left text-xs px-3 py-2 rounded-md border border-border bg-background hover:border-primary/40 space-y-1 cursor-pointer"
                       >
-                        <HulyPriorityIcon priority={task.priority} />
-                        <span className="truncate font-medium text-foreground">{task.title}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <HulyPriorityIcon priority={task.priority} />
+                            <span className="truncate font-medium text-foreground">{task.title}</span>
+                          </span>
+                          <TaskStatusBadge status={task.status} />
+                        </div>
+                        <TaskMetaLine task={task} today={today} showStatus={false} />
                       </button>
                     ))}
                 </div>

@@ -108,6 +108,22 @@ export function pipelineStatusOf(status: string): ProjectPipelineStatus {
   return "todo";
 }
 
+/** Label for the move out of a task state, matching the project process column. */
+export function taskProcessTransition(from: ProjectPipelineStatus): string | null {
+  switch (from) {
+    case "todo":
+      return "Start work";
+    case "in_progress":
+      return "Submit for review";
+    case "pending_review":
+      return "Approve";
+    case "done":
+      return "Or mark blocked";
+    default:
+      return null;
+  }
+}
+
 export function taskMatchesStatus(status: string, column: ProjectPipelineStatus): boolean {
   if (column === "pending_review") return isTaskInReview(status);
   return pipelineStatusOf(status) === column;

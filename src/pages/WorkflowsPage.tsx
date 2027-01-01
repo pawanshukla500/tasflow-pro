@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  GitBranch, Plus, Play, Edit, MoreHorizontal, Trash2, X, ChevronDown, ChevronRight,
+  GitBranch, Plus, Play, Edit, MoreHorizontal, Trash2, X, ChevronDown, ChevronRight, ArrowDown,
   Paperclip, AlertCircle, CheckCircle2, Clock, GitFork, Flag, Search, Activity, LayoutTemplate,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -978,51 +978,61 @@ const WorkflowsPage = () => {
                       )}
                     </div>
                     {expanded && (
-                      <div className="px-8 pb-4 space-y-2">
+                      <div className="mx-auto w-full max-w-[32rem] px-4 pb-6">
                         {stagesForUser(wf.stages).length === 0 ? (
                           <p className="text-xs text-muted-foreground py-2">No stages assigned to you in this workflow.</p>
-                        ) : stagesForUser(wf.stages).map((s) => {
+                        ) : stagesForUser(wf.stages).map((s, index, visible) => {
                           const dept = departments.find((d) => d.id === s.owner_department_id);
                           const assignee = profiles.find((p) => p.id === s.assignee_user_id);
                           const overdue = isOverdue(s);
+                          const current = s.position === wf.current_stage_position;
+                          const following = visible[index + 1];
                           return (
-                            <div key={s.id} className={`border rounded-md p-3 ${overdue ? "border-destructive/50 bg-destructive/5" : ""} ${s.is_decision ? "border-primary/30" : ""}`}>
-                              <div className="flex items-center justify-between gap-3">
-                                <div className="flex items-center gap-2 min-w-0 flex-1">
-                                  <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
-                                    s.status === "completed" ? "bg-success text-success-foreground"
-                                    : s.status === "in_progress" ? "bg-primary text-primary-foreground"
-                                    : "bg-muted text-muted-foreground"
-                                  }`}>
-                                    {s.status === "completed" ? <CheckCircle2 className="h-3.5 w-3.5" /> : s.position}
-                                  </div>
+                            <div key={s.id}>
+                              <div className={cn(
+                                "rounded-2xl border bg-card px-4 py-3",
+                                current && "border-foreground",
+                                overdue && "border-destructive",
+                              )}>
+                                <div className="flex items-center justify-between gap-3">
                                   <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-medium text-foreground inline-flex items-center gap-1.5">
+                                    <p className="text-sm font-semibold text-foreground">
                                       {s.name}
-                                      {s.is_decision && <Badge variant="outline" className="text-[9px] gap-0.5 h-4 px-1"><GitFork className="h-2 w-2" />Decision</Badge>}
                                     </p>
-                                    <p className="text-[11px] text-muted-foreground">
-                                      {dept?.name || "—"}
+                                    <p className="text-[12px] text-muted-foreground mt-1">
+                                      {current ? "Current state" : `Step ${s.position}`}
+                                      {s.is_decision ? " · Decision" : ""}
+                                      {" · "}{dept?.name || "—"}
                                       {assignee ? ` · ${assignee.name}` : " · any dept member"}
-                                      {" · "}<Clock className="h-3 w-3 inline" /> {s.tat_hours}h TAT
-                                      {overdue && <span className="text-destructive ml-1">· OVERDUE</span>}
+                                      {" · "}{s.tat_hours}h
+                                      {overdue && <span className="text-destructive font-semibold"> · Overdue</span>}
                                       {s.decision && (
-                                        <span className={`ml-1 font-semibold ${s.decision === "yes" ? "text-success" : "text-destructive"}`}>
-                                          · Chose {s.decision.toUpperCase()}
+                                        <span className="font-semibold">
+                                          {" · "}Chose {s.decision}
                                         </span>
                                       )}
-                                      {s.attachments?.length > 0 && <span> · <Paperclip className="h-3 w-3 inline" /> {s.attachments.length}</span>}
+                                      {s.attachments?.length > 0 && <span> · {s.attachments.length} files</span>}
                                     </p>
                                   </div>
+                                  {s.status !== "completed" && (
+                                    <Button size="sm" className="h-11" variant={s.status === "in_progress" ? "default" : "outline"}
+                                      disabled={s.status === "pending"}
+                                      onClick={() => openStage(s)}>
+                                      {s.status === "in_progress" ? "Action" : "Waiting"}
+                                    </Button>
+                                  )}
                                 </div>
-                                {s.status !== "completed" && (
-                                  <Button size="sm" className="h-11" variant={s.status === "in_progress" ? "default" : "outline"}
-                                    disabled={s.status === "pending"}
-                                    onClick={() => openStage(s)}>
-                                    {s.status === "in_progress" ? "Action" : "Waiting"}
-                                  </Button>
-                                )}
                               </div>
+                              {following && (
+                                <div className="flex items-center gap-2 px-4 py-3 text-[12px] text-muted-foreground">
+                                  <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                                  <span>
+                                    {s.is_decision
+                                      ? `Yes → step ${s.yes_next_position ?? "—"} · No → step ${s.no_next_position ?? "—"}`
+                                      : `Then ${following.name}`}
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           );
                         })}

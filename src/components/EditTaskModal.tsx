@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { addDays, format, startOfDay } from "date-fns";
-import { X, CalendarIcon, ShieldCheck, Send, CheckCircle, XCircle, Clock, Sparkles, Loader2, Search, Check } from "lucide-react";
+import { X, CalendarIcon, ShieldCheck, Send, CheckCircle, XCircle, Clock, Loader2, Search, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -438,22 +438,22 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-11"
+                      className="h-8 rounded-full px-2.5 text-xs"
                       disabled={aiBusy !== null}
                       onClick={() => void runAssist("description")}
                     >
-                      {aiBusy === "description" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
-                      Improve
+                      {aiBusy === "description" ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+                      Improve writing
                     </Button>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-11"
+                      className="h-8 rounded-full px-2.5 text-xs"
                       disabled={aiBusy !== null}
                       onClick={() => void runAssist("subtasks")}
                     >
-                      {aiBusy === "subtasks" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
+                      {aiBusy === "subtasks" ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
                       Suggest subtasks
                     </Button>
                   </div>
@@ -468,8 +468,8 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
                     excludeTaskId={task.id}
                     disabled={aiBusy === "description"}
                   />
-                  <p className="text-[10px] leading-snug text-muted-foreground">
-                    Improve and subtask suggestions use Muse Spark. That text may be used to improve Meta models.
+                  <p className="text-[12px] leading-snug text-muted-foreground">
+                    Writing help may be used to train Meta models.
                   </p>
                 </>
               ) : (

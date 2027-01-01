@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summarizeProjectPipeline, taskMatchesStatus } from "./projectPipeline";
+import { summarizeProjectPipeline, taskMatchesStatus, taskProcessTransition } from "./projectPipeline";
 
 function task(partial: { id: string; status: string; due_date?: string | null }) {
   return {
@@ -14,6 +14,16 @@ describe("taskMatchesStatus", () => {
     expect(taskMatchesStatus("in_review", "pending_review")).toBe(true);
     expect(taskMatchesStatus("pending_review", "pending_review")).toBe(true);
     expect(taskMatchesStatus("in_review", "in_progress")).toBe(false);
+  });
+});
+
+describe("taskProcessTransition", () => {
+  it("names the move between task states", () => {
+    expect(taskProcessTransition("todo")).toBe("Start work");
+    expect(taskProcessTransition("in_progress")).toBe("Submit for review");
+    expect(taskProcessTransition("pending_review")).toBe("Approve");
+    expect(taskProcessTransition("done")).toBe("Or mark blocked");
+    expect(taskProcessTransition("blocked")).toBeNull();
   });
 });
 

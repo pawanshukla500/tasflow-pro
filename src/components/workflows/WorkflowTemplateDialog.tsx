@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useRef } from "react";
 import {
-  Plus, X, GripVertical, GitFork, Flag, ChevronLeft, ChevronRight,
+  Plus, X, GripVertical, GitFork, Flag, ChevronLeft, ChevronRight, ArrowDown,
   Sparkles, CheckCircle2, Layers, FileText, ListChecks,
 } from "lucide-react";
 import {
@@ -73,32 +73,41 @@ function PipelinePreview({ stages }: { stages: TemplateStageForm[] }) {
     );
   }
   return (
-    <div className="overflow-x-auto rounded-xl border border-border/60 bg-muted/20 px-3 py-3">
-      <div className="flex min-w-max items-center gap-1.5">
-        {stages.map((s, i) => (
-          <div key={s.id} className="flex items-center gap-1.5">
+    <div className="mx-auto flex w-full max-w-[32rem] flex-col">
+      {stages.map((s, i) => {
+        const next = stages[i + 1];
+        return (
+          <div key={s.id}>
             <div
               className={cn(
-                "rounded-lg px-2.5 py-1.5 text-[11px] font-medium max-w-[140px] truncate border",
-                s.is_terminal
-                  ? "border-success/40 bg-success/10 text-success"
-                  : s.is_decision
-                    ? "border-primary/40 bg-primary/10 text-primary"
-                    : "border-border bg-card text-foreground",
+                "rounded-2xl border bg-card px-4 py-3",
+                s.is_terminal && "border-foreground/30",
+                s.is_decision && "border-foreground/20",
               )}
               title={s.name || `Stage ${i + 1}`}
             >
-              <span className="opacity-60 mr-1">{i + 1}.</span>
-              {s.name || "Untitled"}
-              {s.is_decision && <GitFork className="inline h-2.5 w-2.5 ml-1" />}
-              {s.is_terminal && <Flag className="inline h-2.5 w-2.5 ml-1" />}
+              <p className="text-[14px] font-semibold leading-snug">
+                {s.name || "Untitled"}
+              </p>
+              <p className="mt-1 text-[12px] text-muted-foreground">
+                Step {i + 1}
+                {s.is_decision ? " · Decision" : ""}
+                {s.is_terminal ? ` · ${s.outcome_label || "End"}` : ""}
+              </p>
             </div>
-            {i < stages.length - 1 && (
-              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+            {next && (
+              <div className="flex items-center gap-2 px-4 py-3 text-[12px] text-muted-foreground">
+                <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>
+                  {s.is_decision
+                    ? "Yes and No leave this step on different paths"
+                    : `Then ${next.name || "the next step"}`}
+                </span>
+              </div>
             )}
           </div>
-        ))}
-      </div>
+        );
+      })}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Loader2, MessageSquare, Paperclip, Reply, Send, Sparkles, SquarePen, Trash2, X } from "lucide-react";
+import { Loader2, MessageSquare, Paperclip, Reply, Send, SquarePen, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -218,6 +218,7 @@ export function TaskDiscussionView({
   const submit = async () => {
     try {
       if (editing) {
+        if (!draft.trim()) return;
         await edit(editing.id, draft);
         setEditing(null);
         setDraft("");
@@ -325,10 +326,10 @@ export function TaskDiscussionView({
         <div className={cn("flex min-w-0 max-w-[85%] flex-col", mine ? "items-end" : "items-start")}>
           <div
             className={cn(
-              "px-2.5 pb-1 pt-1.5 shadow-sm",
+              "px-2.5 pb-1 pt-1.5 shadow-[0_10px_20px_-8px_rgba(0,0,0,0.18)]",
               mine
-                ? "rounded-2xl rounded-br-md bg-primary/15"
-                : "rounded-2xl rounded-bl-md bg-card",
+                ? "rounded-[14px_14px_6px_14px] border border-primary/20 bg-primary/10"
+                : "rounded-[14px_14px_14px_6px] border border-border bg-card",
             )}
           >
             {!mine && (
@@ -408,18 +409,21 @@ export function TaskDiscussionView({
             Discussion
           </h3>
           <p className="text-[11px] text-muted-foreground">
-            {comments.length === 0 ? "No messages yet" : `${comments.length} ${comments.length === 1 ? "message" : "messages"}`}
+            {loading
+              ? "Loading conversation"
+              : comments.length === 0
+                ? "No messages yet"
+                : `${comments.length} ${comments.length === 1 ? "message" : "messages"}`}
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <span className={cn("h-1.5 w-1.5 rounded-full", realtime ? "bg-success" : "bg-muted-foreground/50")} aria-hidden />
+        <span className="text-[11px] text-muted-foreground">
           {realtime ? "Live" : "Offline"}
         </span>
       </div>
 
       <div
         ref={listRef}
-        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto bg-muted/40 px-2.5 py-3 [background-image:radial-gradient(hsl(var(--foreground)/0.05)_1px,transparent_1px)] [background-size:16px_16px]"
+        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto bg-muted/30 px-2.5 py-3"
         onScroll={() => {
           const el = listRef.current;
           if (!el) return;
@@ -561,41 +565,38 @@ export function TaskDiscussionView({
               type="button"
               variant="outline"
               size="sm"
-              className="h-11"
+              className="h-8 rounded-full px-2.5 text-xs"
               disabled={drafting || sending || !currentUserId}
               onClick={() => void fillDraft()}
             >
-              {drafting ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
+              {drafting ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
               Draft update
             </Button>
-            <p className="text-[10px] leading-snug text-muted-foreground">
-              Muse Spark may use this text to improve Meta models.
-            </p>
           </div>
         )}
-        <div className="flex items-end gap-1.5 rounded-[1.6rem] border bg-card px-1.5 py-1">
+        {mode === "full" && !editing && (
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            accept={DISCUSSION_FILE_ACCEPT}
+            className="hidden"
+            onChange={(event) => addFiles(event.target.files)}
+          />
+        )}
+        <div className="flex items-end gap-1.5">
           {mode === "full" && !editing && (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-11 w-11 shrink-0"
-                aria-label="Attach files"
-                onClick={() => fileRef.current?.click()}
-                disabled={drafting || sending}
-              >
-                <Paperclip className="h-4 w-4" />
-              </Button>
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                accept={DISCUSSION_FILE_ACCEPT}
-                className="hidden"
-                onChange={(event) => addFiles(event.target.files)}
-              />
-            </>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-11 w-11 shrink-0"
+              aria-label="Attach files"
+              onClick={() => fileRef.current?.click()}
+              disabled={drafting || sending}
+            >
+              <Paperclip className="h-4 w-4" />
+            </Button>
           )}
           <Textarea
             ref={inputRef}
@@ -607,7 +608,7 @@ export function TaskDiscussionView({
             aria-expanded={mentionOpen}
             aria-controls={mentionOpen ? listId : undefined}
             aria-activedescendant={mentionOpen && mentionChoices[mentionIndex] ? mentionChoices[mentionIndex].id : undefined}
-            className="min-h-11 flex-1 resize-none border-0 bg-transparent px-1 shadow-none focus-visible:ring-0"
+            className="min-h-11 flex-1 resize-none"
             disabled={drafting || sending || !currentUserId}
             onChange={(event) => onDraftChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
             onSelect={(event) => setCursor(event.currentTarget.selectionStart ?? draft.length)}
@@ -636,13 +637,19 @@ export function TaskDiscussionView({
               }
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                void submit();
+                if (draft.trim() || (files.length > 0 && !editing)) void submit();
               }
             }}
           />
-          <Button type="submit" size="icon" className="h-11 w-11 shrink-0 rounded-full" disabled={drafting || sending || !currentUserId || (!draft.trim() && files.length === 0 && !editing)}>
+          <Button
+            type="button"
+            size="icon"
+            className="h-11 w-11 shrink-0"
+            aria-label="Send message"
+            disabled={drafting || sending || !currentUserId || !(draft.trim() || (files.length > 0 && !editing))}
+            onClick={() => void submit()}
+          >
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            <span className="sr-only">{editing ? "Save message" : "Send message"}</span>
           </Button>
         </div>
       </form>

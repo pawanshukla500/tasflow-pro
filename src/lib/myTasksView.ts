@@ -26,6 +26,7 @@ export function matchesMyTasksSearch(task: TaskRow, search: string): boolean {
     task.title,
     task.description ?? "",
     task.project_name ?? "",
+    task.creator_name ?? "",
     ...task.assignees.map((assignee) => assignee.name),
   ]
     .join(" ")
