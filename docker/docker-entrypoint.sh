@@ -13,17 +13,27 @@ export VITE_FIREBASE_APP_ID="${VITE_FIREBASE_APP_ID:-}"
 export VITE_FIREBASE_MEASUREMENT_ID="${VITE_FIREBASE_MEASUREMENT_ID:-}"
 
 envsubst < /etc/runtime-env.js.template > /usr/share/nginx/html/runtime-env.js
-if [ -n "$VITE_SUPABASE_URL" ]; then
-  export OAUTH_APP_URL="${VITE_APP_URL:-https://task.youthnic.shop}"
-  export OAUTH_APP_URL="${OAUTH_APP_URL%/}"
-  export OAUTH_SUPABASE_URL="${VITE_SUPABASE_URL%/}"
-  mkdir -p /usr/share/nginx/html/.well-known
-  envsubst '${OAUTH_APP_URL} ${OAUTH_SUPABASE_URL}' \
-    < /etc/oauth-authorization-server.json.template \
-    > /usr/share/nginx/html/.well-known/oauth-authorization-server
-fi
+
+export OAUTH_APP_URL="${VITE_APP_URL:-https://task.youthnic.shop}"
+export OAUTH_APP_URL="${OAUTH_APP_URL%/}"
+export OAUTH_SUPABASE_URL="${VITE_SUPABASE_URL:-https://nekdjoquirhecmejuoba.supabase.co}"
+export OAUTH_SUPABASE_URL="${OAUTH_SUPABASE_URL%/}"
+export OAUTH_SUPABASE_HOST="$(printf '%s' "$OAUTH_SUPABASE_URL" | sed -E 's|^https?://||; s|/.*$||')"
+
+envsubst '${OAUTH_SUPABASE_URL} ${OAUTH_SUPABASE_HOST}' \
+  < /etc/nginx/default.conf.template \
+  > /etc/nginx/conf.d/default.conf
+
+mkdir -p /usr/share/nginx/html/.well-known
+envsubst '${OAUTH_APP_URL} ${OAUTH_SUPABASE_URL}' \
+  < /etc/oauth-authorization-server.json.template \
+  > /usr/share/nginx/html/.well-known/oauth-authorization-server
+envsubst '${OAUTH_APP_URL} ${OAUTH_SUPABASE_URL}' \
+  < /etc/oauth-protected-resource.json.template \
+  > /usr/share/nginx/html/.well-known/oauth-protected-resource.json
+
 if [ -n "$VITE_FIREBASE_API_KEY" ]; then
-  echo "[taskflow] runtime-env.js OK (VITE_FIREBASE_API_KEY set)"
+  echo "[taskflow] runtime-env.js OK (MCP endpoint: ${OAUTH_APP_URL}/mcp -> ${OAUTH_SUPABASE_HOST})"
 else
   echo "[taskflow] WARNING: VITE_FIREBASE_API_KEY empty — set Cloud Run env vars"
 fi

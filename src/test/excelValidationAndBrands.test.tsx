@@ -14,6 +14,10 @@ describe("LobeHub AI brand icons (@lobehub/icons-static-svg)", () => {
     expect(resolveAiBrandFromHint("Google Antigravity")).toBe("antigravity");
     expect(resolveAiBrandFromHint("OpenAI Codex CLI")).toBe("codex");
     expect(resolveAiBrandFromHint("VS Code / Windsurf")).toBe("windsurf");
+    expect(resolveAiBrandFromHint("Hermes Agent")).toBe("hermes");
+    expect(resolveAiBrandFromHint("OpenBot / OpenClaw")).toBe("openbot");
+    expect(resolveAiBrandFromHint("n8n Workflow Bot")).toBe("n8n");
+    expect(resolveAiBrandFromHint("Telegram Bot")).toBe("bot");
     expect(resolveAiBrandFromHint("unknown-client")).toBe("mcp");
   });
 
@@ -30,6 +34,10 @@ describe("LobeHub AI brand icons (@lobehub/icons-static-svg)", () => {
       "mcp",
       "google",
       "microsoft",
+      "hermes",
+      "openbot",
+      "n8n",
+      "bot",
     ];
     for (const brand of brands) {
       const { container } = render(<AiBrandIcon brand={brand} size={20} />);

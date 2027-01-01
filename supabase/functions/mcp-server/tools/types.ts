@@ -27,3 +27,15 @@ export function objectSchema(
 ): Record<string, unknown> {
   return { type: "object", properties, required, additionalProperties: false };
 }
+
+/** Map Postgres RLS / privilege errors to a clean, actionable MCP tool error. */
+export function permissionError(
+  error: { code?: string; message?: string } | null | undefined,
+  action: string,
+): Error {
+  const msg = String(error?.message || "");
+  if (error?.code === "42501" || /row-level security|permission denied|violates.*policy/i.test(msg)) {
+    return new Error(`Not permitted to ${action}. Check your workspace role or ownership.`);
+  }
+  return new Error(msg || `Could not ${action}.`);
+}

@@ -21,18 +21,24 @@ import {
   CheckCircle2,
   Sparkles,
   RefreshCw,
+  Bot,
+  Globe,
 } from "lucide-react";
 import { AiBrandIcon, resolveAiBrandFromHint } from "@/components/AiBrandIcon";
 import {
+  type McpBotProviderId,
   type McpOAuthConnection,
   type McpToken,
   issueMcpToken,
   listMcpOAuthConnections,
   listMcpTokens,
+  MCP_BOT_CONNECTORS,
   MCP_CATALOG_TOOLS,
   MCP_OAUTH_PROVIDERS,
+  mcpBotSnippets,
   mcpClientSnippets,
   mcpOAuthEndpoints,
+  mcpProbeUrl,
   mcpServerUrl,
   revokeMcpOAuthConnection,
   revokeMcpToken,
@@ -45,11 +51,15 @@ function CopyButton({ value, label = "Copy" }: { value: string; label?: string }
     <Button
       variant="outline"
       size="sm"
-      className="h-7 px-2.5 text-xs shrink-0"
+      className="h-7 px-2.5 text-xs shrink-0 cursor-pointer"
       onClick={async () => {
-        await navigator.clipboard.writeText(value);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        try {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        } catch {
+          toast.error("Could not copy to clipboard");
+        }
       }}
     >
       {copied ? <Check className="h-3 w-3 mr-1 text-success" /> : <Copy className="h-3 w-3 mr-1" />}
@@ -111,18 +121,18 @@ const PREVIEW_PATS: McpToken[] = [
     created_at: new Date(Date.now() - 12 * 86400_000).toISOString(),
   },
   {
-    id: "preview-pat-claude-code",
-    name: "Claude Code CLI",
-    token_prefix: "tfp_pat_41f0",
-    last_used_at: new Date(Date.now() - 4 * 3600_000).toISOString(),
-    expires_at: new Date(Date.now() + 65 * 86400_000).toISOString(),
-    created_at: new Date(Date.now() - 25 * 86400_000).toISOString(),
+    id: "preview-pat-hermes",
+    name: "Hermes Agent Bot",
+    token_prefix: "tfp_pat_7b12",
+    last_used_at: new Date(Date.now() - 45 * 60_000).toISOString(),
+    expires_at: new Date(Date.now() + 85 * 86400_000).toISOString(),
+    created_at: new Date(Date.now() - 5 * 86400_000).toISOString(),
   },
 ];
 
 export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
   const navigate = useNavigate();
-  const [section, setSection] = useState<"oauth" | "coding" | "tools">("oauth");
+  const [section, setSection] = useState<"oauth" | "bots" | "coding" | "tools">("oauth");
   const [tokens, setTokens] = useState<McpToken[]>(previewMode ? PREVIEW_PATS : []);
   const [oauthConnections, setOauthConnections] = useState<McpOAuthConnection[]>(
     previewMode ? PREVIEW_OAUTH_CONNECTIONS : [],
@@ -130,17 +140,21 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
   const [oauthSchemaReady, setOauthSchemaReady] = useState(true);
   const [loading, setLoading] = useState(!previewMode);
   const [name, setName] = useState("Cursor");
+  const [botTokenName, setBotTokenName] = useState("Hermes Agent Bot");
   const [expiry, setExpiry] = useState("90");
   const [creating, setCreating] = useState(false);
   const [newToken, setNewToken] = useState<string | null>(null);
   const [client, setClient] = useState("cursor");
   const [selectedOAuthProvider, setSelectedOAuthProvider] = useState<"chatgpt" | "claude" | "grok">("chatgpt");
+  const [selectedBot, setSelectedBot] = useState<McpBotProviderId>("hermes");
   const [pingState, setPingState] = useState<"idle" | "checking" | "ok" | "error">("idle");
   const [pingDetail, setPingDetail] = useState("");
 
   const url = mcpServerUrl();
+  const probeUrl = mcpProbeUrl();
   const endpoints = mcpOAuthEndpoints();
   const snippets = mcpClientSnippets(url, newToken || "YOUR_TOKEN");
+  const botSnippets = mcpBotSnippets(url, newToken || "YOUR_TOKEN");
 
   const refresh = async () => {
     if (previewMode) return;
@@ -165,9 +179,10 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewMode]);
 
-  const handleCreate = async () => {
-    if (!name.trim()) {
-      toast.error("Give the token a name (e.g. 'Cursor')");
+  const handleMintToken = async (rawLabel: string) => {
+    const label = rawLabel.trim();
+    if (!label) {
+      toast.error("Give the token a name (e.g. 'Hermes Agent Bot' or 'Cursor')");
       return;
     }
     if (previewMode) {
@@ -176,7 +191,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
       setTokens((prev) => [
         {
           id: `preview-${Date.now()}`,
-          name: name.trim(),
+          name: label,
           token_prefix: fake.slice(0, 12),
           last_used_at: null,
           expires_at: new Date(Date.now() + Number(expiry) * 86400_000).toISOString(),
@@ -184,13 +199,13 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
         },
         ...prev,
       ]);
-      toast.success("Preview PAT generated");
+      toast.success(`Preview token generated for ${label}`);
       return;
     }
     setCreating(true);
     try {
       const days = Number(expiry);
-      const { token } = await issueMcpToken(name.trim(), days);
+      const { token } = await issueMcpToken(label, days);
       setNewToken(token);
       setExpiry("90");
       await refresh();
@@ -208,7 +223,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
       toast.success(`Revoked "${label}"`);
       return;
     }
-    if (!confirm(`Revoke "${label}"? Any coding agent using it will lose access immediately.`)) return;
+    if (!confirm(`Revoke "${label}"? Any bot or coding agent using it will lose access immediately.`)) return;
     try {
       await revokeMcpToken(id);
       await refresh();
@@ -237,10 +252,13 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
   const handlePingServer = async () => {
     setPingState("checking");
     try {
-      const res = await fetch(url, { method: "OPTIONS" });
+      let res = await fetch(probeUrl, { method: "OPTIONS" });
+      if (res.status === 404 && endpoints.directSupabaseUrl) {
+        res = await fetch(endpoints.directSupabaseUrl, { method: "OPTIONS" });
+      }
       if (res.ok || res.status === 204 || res.status === 200) {
         setPingState("ok");
-        setPingDetail(`HTTP ${res.status}, reachable on Supabase Edge`);
+        setPingDetail(`HTTP ${res.status}, Streamable HTTP ready`);
       } else {
         setPingState("error");
         setPingDetail(`HTTP ${res.status}`);
@@ -253,15 +271,17 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
 
   const activeOAuthMeta =
     MCP_OAUTH_PROVIDERS.find((p) => p.id === selectedOAuthProvider) || MCP_OAUTH_PROVIDERS[0];
+  const activeBotMeta =
+    MCP_BOT_CONNECTORS.find((b) => b.id === selectedBot) || MCP_BOT_CONNECTORS[0];
 
-  const openConsentPreview = (provider: typeof activeOAuthMeta) => {
+  const openConsentPreview = (clientId: string, clientName: string, redirectExample: string) => {
     const params = new URLSearchParams({
-      client_id: `tfp_cli_${provider.id}_connector`,
-      client_name: `${provider.name} MCP Connector`,
-      redirect_uri: provider.redirectExample,
+      client_id: clientId,
+      client_name: clientName,
+      redirect_uri: redirectExample,
       code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
       code_challenge_method: "S256",
-      state: `preview_${provider.id}`,
+      state: `preview_${clientId}`,
       scope: endpoints.scopes.join(" "),
       preview: "1",
     });
@@ -279,15 +299,15 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-[15px] font-semibold text-foreground">
-                MCP integrations: OAuth 2.1 and coding agents
+                MCP Integrations: AI Apps, Bots & Coding Agents
               </h2>
               <Badge variant="outline" className="text-[11px]">
-                Streamable HTTP (2025-06-18)
+                HTTPS Streamable MCP
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Connect <strong>ChatGPT, Claude, and Grok</strong> via OAuth 2.1 + PKCE, or connect{" "}
-              <strong>Cursor, Claude Code, Antigravity, and Codex</strong> via Bearer Personal Access Tokens.
+              Connect <strong>ChatGPT, Claude, and Grok</strong> via OAuth 2.1, connect{" "}
+              <strong>Hermes Agent, OpenBot, OpenClaw, n8n, or any custom bot</strong>, or connect coding agents via Bearer tokens.
             </p>
           </div>
         </div>
@@ -295,7 +315,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
         <Button
           variant="outline"
           size="sm"
-          className="h-7 px-2.5 text-xs shrink-0 self-start whitespace-nowrap"
+          className="h-7 px-2.5 text-xs shrink-0 self-start whitespace-nowrap cursor-pointer"
           onClick={() => void handlePingServer()}
           disabled={pingState === "checking"}
         >
@@ -303,7 +323,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
           {pingState === "ok"
             ? "Endpoint Live"
             : pingState === "checking"
-              ? "Checking…"
+              ? "Checking..."
               : "Test MCP endpoint"}
         </Button>
       </div>
@@ -322,37 +342,55 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
           ) : (
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span className="font-mono">{url}</span>
+          <code className="font-mono">{url}</code>
           <span className="ml-auto">{pingDetail}</span>
         </div>
       )}
 
-      {/* Primary MCP Server URL Strip */}
+      {/* Branded HTTPS MCP Endpoint Strip */}
       <div className="huly-panel p-3.5 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <Label className="text-xs font-medium text-foreground">MCP Server Endpoint URL</Label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <Globe className="h-3.5 w-3.5 text-primary" />
+            <Label htmlFor="mcp-endpoint-url" className="text-xs font-medium text-foreground">
+              HTTPS MCP Server URL
+            </Label>
+          </div>
           <span className="text-[11px] text-muted-foreground">
             Accepts OAuth 2.1 (<code className="font-mono">tfp_oauth_*</code>) & Bearer PAT (<code className="font-mono">tfp_pat_*</code>)
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <Input value={url} readOnly className="font-mono text-xs h-8 bg-background/60" />
+          <Input
+            id="mcp-endpoint-url"
+            data-testid="mcp-server-url-input"
+            value={url}
+            readOnly
+            className="font-mono text-xs h-8 bg-background/60"
+          />
           <CopyButton value={url} />
         </div>
       </div>
 
-      {/* Mode Switcher: OAuth Apps vs Coding Agents vs Tool Explorer */}
-      <Tabs value={section} onValueChange={(v) => setSection(v as "oauth" | "coding" | "tools")}>
+      {/* Mode Switcher: OAuth Apps | Bots & Agents | Coding Agents | Tools */}
+      <Tabs
+        value={section}
+        onValueChange={(v) => setSection(v as "oauth" | "bots" | "coding" | "tools")}
+      >
         <TabsList className="h-auto w-full justify-start bg-muted/60 p-1 rounded-lg gap-1 flex-wrap">
-          <TabsTrigger value="oauth" className="text-xs gap-1.5 h-8" data-testid="mcp-tab-oauth">
+          <TabsTrigger value="oauth" className="text-xs gap-1.5 h-8 cursor-pointer" data-testid="mcp-tab-oauth">
             <ShieldCheck className="h-3.5 w-3.5" />
             OAuth apps (ChatGPT, Claude, Grok)
           </TabsTrigger>
-          <TabsTrigger value="coding" className="text-xs gap-1.5 h-8" data-testid="mcp-tab-coding">
-            <Terminal className="h-3.5 w-3.5" />
-            Coding agents (Bearer token)
+          <TabsTrigger value="bots" className="text-xs gap-1.5 h-8 cursor-pointer" data-testid="mcp-tab-bots">
+            <Bot className="h-3.5 w-3.5" />
+            Bots (Hermes, OpenBot, Any Bot)
           </TabsTrigger>
-          <TabsTrigger value="tools" className="text-xs gap-1.5 h-8" data-testid="mcp-tab-tools">
+          <TabsTrigger value="coding" className="text-xs gap-1.5 h-8 cursor-pointer" data-testid="mcp-tab-coding">
+            <Terminal className="h-3.5 w-3.5" />
+            Coding agents
+          </TabsTrigger>
+          <TabsTrigger value="tools" className="text-xs gap-1.5 h-8 cursor-pointer" data-testid="mcp-tab-tools">
             <Wrench className="h-3.5 w-3.5" />
             MCP tools ({MCP_CATALOG_TOOLS.length})
           </TabsTrigger>
@@ -364,13 +402,13 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
             <div className="flex items-start gap-2 rounded-md border border-primary/30 bg-primary/8 px-3 py-2 text-xs text-foreground">
               <Sparkles className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
               <span>
-                OAuth 2.1 schema (<code className="font-mono">20261231140000_huly_tracker_and_mcp_oauth.sql</code>) and{" "}
-                <code className="font-mono">mcp-oauth</code> Edge Function are staged locally. Deploy them after approving this localhost preview to enable live OAuth token storage.
+                OAuth 2.1 migration (<code className="font-mono">20261231140000_huly_tracker_and_mcp_oauth.sql</code>) and{" "}
+                <code className="font-mono">mcp-oauth</code> Edge Function deploy automatically on merge to main.
               </span>
             </div>
           )}
 
-          {/* 3-Card OAuth Provider Selector (ChatGPT / Claude / Grok) */}
+          {/* 3-Card OAuth Provider Selector */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {MCP_OAUTH_PROVIDERS.map((provider) => {
               const selected = selectedOAuthProvider === provider.id;
@@ -412,7 +450,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
             })}
           </div>
 
-          {/* Selected OAuth Provider Setup Guide & Discovery Metadata */}
+          {/* Selected OAuth Provider Setup Guide & Branded Discovery Metadata */}
           <div className="huly-panel p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -424,19 +462,25 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                     Connect {activeOAuthMeta.name} via OAuth 2.1 + PKCE
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Standards-compliant RFC 9728 / RFC 8414 / Dynamic Client Registration flow.
+                    Auto-discovered from <code className="font-mono">{url}</code> via RFC 9728 / RFC 8414.
                   </p>
                 </div>
               </div>
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7 px-2.5 text-xs"
+                className="h-7 px-2.5 text-xs cursor-pointer"
                 data-testid="preview-oauth-consent-btn"
-                onClick={() => openConsentPreview(activeOAuthMeta)}
+                onClick={() =>
+                  openConsentPreview(
+                    `tfp_cli_${activeOAuthMeta.id}_connector`,
+                    `${activeOAuthMeta.name} MCP Connector`,
+                    activeOAuthMeta.redirectExample,
+                  )
+                }
               >
                 <ExternalLink className="h-3 w-3 mr-1.5" />
-                Preview {activeOAuthMeta.name} Consent Screen
+                Preview Consent Card
               </Button>
             </div>
 
@@ -453,7 +497,11 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                   value: endpoints.protectedResourceMetadata,
                 },
                 {
-                  label: "Authorization endpoint (consent)",
+                  label: "Authorization server metadata (RFC 8414)",
+                  value: endpoints.authServerMetadata,
+                },
+                {
+                  label: "Authorization endpoint (compact consent)",
                   value: endpoints.authorizeUrl,
                 },
                 {
@@ -465,7 +513,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                   value: endpoints.registrationUrl,
                 },
               ].map((ep) => (
-                <div key={ep.label} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div key={ep.label} className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <span className="block text-xs font-medium text-muted-foreground">{ep.label}</span>
                     <code className="block font-mono text-[11px] text-foreground break-all">{ep.value}</code>
@@ -474,18 +522,6 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                     <CopyButton value={ep.value} label="Copy" />
                   </div>
                 </div>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-[11px] text-muted-foreground mr-1">OAuth Scopes:</span>
-              {endpoints.scopes.map((sc) => (
-                <code
-                  key={sc}
-                  className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono text-foreground"
-                >
-                  {sc}
-                </code>
               ))}
             </div>
           </div>
@@ -497,7 +533,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
               <p className="text-xs text-muted-foreground">Loading OAuth connections…</p>
             ) : oauthConnections.length === 0 ? (
               <div className="huly-panel p-4 text-xs text-muted-foreground">
-                No OAuth apps authorized yet. Connect ChatGPT, Claude, or Grok above to see active sessions here.
+                No OAuth apps authorized yet. Connect ChatGPT, Claude, Grok, or a bot above to see active sessions here.
               </div>
             ) : (
               <div className="huly-panel divide-y divide-border/60 overflow-hidden">
@@ -506,7 +542,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="h-6 w-6 rounded-md bg-muted/60 border border-border/60 flex items-center justify-center shrink-0 text-foreground">
-                          <AiBrandIcon brand={resolveAiBrandFromHint(conn.provider_hint || conn.client_name)} size={14} />
+                          <AiBrandIcon brand={resolveAiBrandFromHint(conn.client_name || conn.provider_hint)} size={14} />
                         </span>
                         <span className="h-2 w-2 rounded-full bg-success shrink-0" />
                         <p className="text-[13px] font-medium text-foreground truncate">{conn.client_name}</p>
@@ -514,15 +550,15 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                           {conn.provider_hint}
                         </Badge>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground font-mono mt-0.5">
-                        <span className="text-foreground/80">{conn.token_prefix}…</span>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground mt-0.5">
+                        <code className="font-mono text-foreground/80">{conn.token_prefix}…</code>
                         <span className="truncate">{conn.scope}</span>
                       </div>
                     </div>
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-7 text-xs text-destructive hover:text-destructive shrink-0"
+                      className="h-7 text-xs text-destructive hover:text-destructive shrink-0 cursor-pointer"
                       onClick={() => void handleRevokeOAuth(conn.id, conn.client_name)}
                     >
                       <Trash2 className="h-3.5 w-3.5 mr-1" />
@@ -535,7 +571,165 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
           </div>
         </TabsContent>
 
-        {/* TAB 2: BEARER PAT FOR CODING AGENTS */}
+        {/* TAB 2: UNIVERSAL BOT CONNECTORS (HERMES, OPENBOT / OPENCLAW, N8N, ANY CUSTOM BOT) */}
+        <TabsContent value="bots" className="space-y-4 pt-3" data-testid="mcp-bots-panel">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {MCP_BOT_CONNECTORS.map((bot) => {
+              const selected = selectedBot === bot.id;
+              return (
+                <button
+                  key={bot.id}
+                  type="button"
+                  aria-pressed={selected}
+                  data-testid={`bot-connector-${bot.id}`}
+                  onClick={() => {
+                    setSelectedBot(bot.id);
+                    setBotTokenName(bot.defaultTokenName);
+                  }}
+                  className={cn(
+                    "huly-panel p-3 text-left transition-colors cursor-pointer space-y-1.5",
+                    selected
+                      ? "border-primary/60 ring-1 ring-primary/25 bg-primary/[0.04]"
+                      : "hover:border-border/90",
+                  )}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="h-7 w-7 rounded-md bg-muted/70 border border-border/60 flex items-center justify-center shrink-0 text-foreground">
+                      <AiBrandIcon brand={bot.brand} size={16} />
+                    </span>
+                    <span className="text-[13px] font-semibold text-foreground truncate">{bot.name}</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-snug line-clamp-2">
+                    {bot.tagline}
+                  </p>
+                  <span className="inline-block rounded bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    {bot.authMode}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Selected Bot Setup & Live Config */}
+          <div className="huly-panel p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="h-8 w-8 rounded-md bg-muted/70 border border-border/60 flex items-center justify-center shrink-0 text-foreground">
+                  <AiBrandIcon brand={activeBotMeta.brand} size={18} />
+                </span>
+                <div>
+                  <h3 className="text-[14px] font-semibold text-foreground">
+                    Connect {activeBotMeta.name}
+                  </h3>
+                  <p className="text-xs text-muted-foreground">{activeBotMeta.tagline}</p>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2.5 text-xs cursor-pointer"
+                data-testid="preview-bot-consent-btn"
+                onClick={() =>
+                  openConsentPreview(
+                    `tfp_cli_${activeBotMeta.id}`,
+                    activeBotMeta.name,
+                    activeBotMeta.redirectExample,
+                  )
+                }
+              >
+                <ExternalLink className="h-3 w-3 mr-1.5" />
+                Preview {activeBotMeta.name} Consent
+              </Button>
+            </div>
+
+            <ol className="text-xs text-muted-foreground list-decimal pl-4 space-y-1">
+              {activeBotMeta.steps.map((step, idx) => (
+                <li key={idx}>{step}</li>
+              ))}
+            </ol>
+
+            {selectedBot === "hermes" && (
+              <ConfigBlock title="~/.hermes/config.yaml" value={botSnippets.hermesYaml} />
+            )}
+            {selectedBot === "openbot" && (
+              <ConfigBlock title="openclaw.json / openbot mcpServers" value={botSnippets.openbotJson} />
+            )}
+            {selectedBot === "n8n" && (
+              <ConfigBlock title="n8n MCP Client Tool (HTTP Streamable)" value={botSnippets.n8nConfig} />
+            )}
+            {selectedBot === "custom_bot" && (
+              <div className="space-y-3">
+                <ConfigBlock title="Direct HTTPS JSON-RPC 2.0 (cURL)" value={botSnippets.customBotCurl} />
+                <ConfigBlock title="Node.js / TypeScript Bot (Fetch)" value={botSnippets.customBotJs} />
+                <ConfigBlock title="OAuth 2.1 Dynamic Client Registration (for any bot)" value={botSnippets.oauthRegisterCurl} />
+              </div>
+            )}
+
+            {/* Quick Bot Token Minter */}
+            <div className="border-t border-border/60 pt-3.5 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2.5 items-end">
+                <div className="space-y-1">
+                  <Label htmlFor="mcp-bot-token-name" className="text-xs">
+                    Bot token name
+                  </Label>
+                  <Input
+                    id="mcp-bot-token-name"
+                    value={botTokenName}
+                    onChange={(e) => setBotTokenName(e.target.value)}
+                    placeholder="e.g. Hermes Agent Bot, OpenBot, Ops Telegram Bot"
+                    className="h-8 text-xs"
+                    onKeyDown={(e) => e.key === "Enter" && void handleMintToken(botTokenName)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="mcp-bot-token-expiry" className="text-xs">
+                    Expires
+                  </Label>
+                  <Select value={expiry} onValueChange={setExpiry}>
+                    <SelectTrigger id="mcp-bot-token-expiry" className="w-28 h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="30">30 days</SelectItem>
+                      <SelectItem value="90">90 days</SelectItem>
+                      <SelectItem value="365">1 year</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  size="sm"
+                  className="h-8 text-xs cursor-pointer"
+                  onClick={() => void handleMintToken(botTokenName)}
+                  disabled={creating}
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1" />
+                  {creating ? "Minting..." : "Mint Bot Token"}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {newToken && (
+            <div className="rounded-lg border border-primary/40 bg-primary/8 p-4 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-primary" />
+                <p className="text-[13px] font-semibold text-foreground">Copy your Bot Bearer token now</p>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Shown once. The bot configuration snippet above already includes this live token.
+              </p>
+              <div className="flex items-center gap-2">
+                <Input value={newToken} readOnly className="font-mono text-xs h-8" />
+                <CopyButton value={newToken} />
+              </div>
+              <Button variant="ghost" size="sm" className="h-7 text-xs cursor-pointer" onClick={() => setNewToken(null)}>
+                Dismiss
+              </Button>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* TAB 3: BEARER PAT FOR CODING AGENTS */}
         <TabsContent value="coding" className="space-y-4 pt-3">
           <Tabs
             value={client}
@@ -553,27 +747,27 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
             }}
           >
             <TabsList className="h-auto flex-wrap bg-muted/50 p-1 gap-1">
-              <TabsTrigger value="cursor" className="text-xs gap-1.5">
+              <TabsTrigger value="cursor" className="text-xs gap-1.5 cursor-pointer">
                 <AiBrandIcon brand="cursor" size={14} />
                 Cursor
               </TabsTrigger>
-              <TabsTrigger value="claude" className="text-xs gap-1.5">
+              <TabsTrigger value="claude" className="text-xs gap-1.5 cursor-pointer">
                 <AiBrandIcon brand="claude-code" size={14} />
                 Claude Code
               </TabsTrigger>
-              <TabsTrigger value="antigravity" className="text-xs gap-1.5">
+              <TabsTrigger value="antigravity" className="text-xs gap-1.5 cursor-pointer">
                 <AiBrandIcon brand="antigravity" size={14} />
                 Antigravity
               </TabsTrigger>
-              <TabsTrigger value="codex" className="text-xs gap-1.5">
+              <TabsTrigger value="codex" className="text-xs gap-1.5 cursor-pointer">
                 <AiBrandIcon brand="codex" size={14} />
                 Codex CLI
               </TabsTrigger>
-              <TabsTrigger value="vscode" className="text-xs gap-1.5">
+              <TabsTrigger value="vscode" className="text-xs gap-1.5 cursor-pointer">
                 <AiBrandIcon brand="windsurf" size={14} />
                 VS Code / Windsurf
               </TabsTrigger>
-              <TabsTrigger value="desktop" className="text-xs gap-1.5">
+              <TabsTrigger value="desktop" className="text-xs gap-1.5 cursor-pointer">
                 <AiBrandIcon brand="claude" size={14} />
                 Claude Desktop
               </TabsTrigger>
@@ -637,7 +831,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                 <Input value={newToken} readOnly className="font-mono text-xs h-8" />
                 <CopyButton value={newToken} />
               </div>
-              <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setNewToken(null)}>
+              <Button variant="ghost" size="sm" className="h-7 text-xs cursor-pointer" onClick={() => setNewToken(null)}>
                 Dismiss
               </Button>
             </div>
@@ -648,7 +842,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
               <div className="space-y-1.5">
                 <Label htmlFor="mcp-token-name" className="text-xs">
-                  New coding agent token name
+                  New coding agent or bot token name
                 </Label>
                 <Input
                   id="mcp-token-name"
@@ -656,7 +850,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Cursor, Claude Code, Antigravity"
                   className="h-8 text-xs"
-                  onKeyDown={(e) => e.key === "Enter" && void handleCreate()}
+                  onKeyDown={(e) => e.key === "Enter" && void handleMintToken(name)}
                 />
               </div>
               <div className="space-y-1.5">
@@ -671,11 +865,12 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                     <SelectItem value="7">7 days</SelectItem>
                     <SelectItem value="30">30 days</SelectItem>
                     <SelectItem value="90">90 days</SelectItem>
+                    <SelectItem value="365">1 year</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
-            <Button size="sm" className="h-8 text-xs" onClick={() => void handleCreate()} disabled={creating}>
+            <Button size="sm" className="h-8 text-xs cursor-pointer" onClick={() => void handleMintToken(name)} disabled={creating}>
               <Plus className="h-3.5 w-3.5 mr-1" />
               {creating ? "Generating…" : "Generate Bearer Token"}
             </Button>
@@ -687,15 +882,20 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
             {loading ? (
               <p className="text-xs text-muted-foreground">Loading…</p>
             ) : tokens.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No coding agent tokens yet.</p>
+              <p className="text-xs text-muted-foreground">No coding agent or bot tokens yet.</p>
             ) : (
               <div className="huly-panel divide-y divide-border/60 overflow-hidden">
                 {tokens.map((t) => (
                   <div key={t.id} className="flex items-center justify-between gap-4 px-3.5 py-2.5">
                     <div className="min-w-0">
-                      <p className="text-[13px] font-medium text-foreground truncate">{t.name}</p>
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
-                        <span className="font-mono text-foreground/80">{t.token_prefix}…</span>
+                      <div className="flex items-center gap-2">
+                        <span className="h-6 w-6 rounded-md bg-muted/60 border border-border/60 flex items-center justify-center shrink-0 text-foreground">
+                          <AiBrandIcon brand={resolveAiBrandFromHint(t.name)} size={14} />
+                        </span>
+                        <p className="text-[13px] font-medium text-foreground truncate">{t.name}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground mt-0.5 pl-8">
+                        <code className="font-mono text-foreground/80">{t.token_prefix}…</code>
                         <span>
                           {t.last_used_at
                             ? `Last used ${new Date(t.last_used_at).toLocaleDateString()}`
@@ -709,7 +909,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-7 text-xs text-destructive hover:text-destructive"
+                      className="h-7 text-xs text-destructive hover:text-destructive cursor-pointer"
                       onClick={() => void handleRevokePat(t.id, t.name)}
                     >
                       <Trash2 className="h-3.5 w-3.5 mr-1" />
@@ -722,7 +922,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
           </div>
         </TabsContent>
 
-        {/* TAB 3: MCP TOOL CATALOG */}
+        {/* TAB 4: MCP TOOL CATALOG */}
         <TabsContent value="tools" className="space-y-3 pt-3">
           <div className="huly-panel overflow-hidden divide-y divide-border/60">
             {MCP_CATALOG_TOOLS.map((tool) => (
