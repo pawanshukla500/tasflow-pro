@@ -924,11 +924,7 @@ const Dashboard = () => {
                       const isDueToday = task.due_date === today && task.status !== "done";
                       const tier = taskPriorityToTier(task.priority);
                       return (
-                        <tr
-                          key={task.id}
-                          onClick={() => setEditingTask(task)}
-                          className="huly-list-row cursor-pointer transition-colors"
-                        >
+                        <tr key={task.id} className="huly-list-row transition-colors">
                           <td className="py-2.5 pl-4 pr-3 max-w-[360px]">
                             <div className="flex items-start gap-2 min-w-0">
                               <HulyStatusIcon status={task.status} className="mt-0.5 shrink-0" />
@@ -938,9 +934,13 @@ const Dashboard = () => {
                                   <span className="font-mono text-[10px] text-muted-foreground shrink-0">
                                     {tier}
                                   </span>
-                                  <span className="font-medium text-foreground truncate">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingTask(task)}
+                                    className="font-medium text-foreground truncate text-left hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:underline"
+                                  >
                                     {task.title}
-                                  </span>
+                                  </button>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   {task.project_name && (

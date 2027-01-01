@@ -10,6 +10,7 @@ import {
   canDeleteTask,
   canEditTaskMetadata,
   canViewTask,
+  fetchScopedTaskIds,
   fetchTaskForRbac,
   resolveTaskDepartmentId,
   type McpAccessContext,
@@ -178,7 +179,7 @@ export const taskTools: McpTool[] = [
       limit: { type: "number", description: "Max rows (default 50, max 100)." },
       offset: { type: "number", description: "Offset for pagination (default 0)." },
     }),
-    handler: async ({ client, userId, access }, args) => {
+    handler: async ({ client, access }, args) => {
       const limit = Math.min(Math.max(1, Number(args.limit) || 50), 100);
       const offset = Math.max(0, Number(args.offset) || 0);
       const requestedDept = args.department_id ? String(args.department_id).trim() : null;
@@ -196,51 +197,58 @@ export const taskTools: McpTool[] = [
         resolvedProjectId = String(proj.id);
       }
 
-      // For Team Members, narrow directly to tasks they created or are assigned to so
-      // high-volume organizations never truncate their own tasks out of the query window.
-      let memberTaskIds: string[] | null = null;
-      if (access.isMember) {
-        const [assignedRes, createdRes] = await Promise.all([
-          client.from("task_assignees").select("task_id").eq("user_id", userId),
-          client.from("tasks").select("id").eq("created_by", userId),
-        ]);
-        if (assignedRes.error) throw new Error(assignedRes.error.message);
-        if (createdRes.error) throw new Error(createdRes.error.message);
-        memberTaskIds = [
-          ...new Set([
-            ...(assignedRes.data || []).map((a) => a.task_id),
-            ...(createdRes.data || []).map((t) => t.id),
-          ]),
-        ];
-        if (memberTaskIds.length === 0) return [];
+      const normP = normalizeDbPriority(args.priority);
+      const applyFilters = (q: ReturnType<SupabaseClient["from"]>) => {
+        // deno-lint-ignore no-explicit-any
+        let qq: any = q;
+        if (args.status) qq = qq.eq("status", String(args.status));
+        if (normP) qq = qq.eq("priority", normP);
+        if (requestedDept) qq = qq.eq("department_id", requestedDept);
+        if (resolvedProjectId) qq = qq.eq("project_id", resolvedProjectId);
+        return qq;
+      };
+
+      if (access.hasFullAccess || access.isHR) {
+        return listEmbedded(
+          client,
+          access,
+          (q) => applyFilters(q).range(offset, offset + limit - 1),
+          limit,
+        );
       }
 
-      const fetchWindow = access.hasFullAccess || access.isHR
-        ? limit
-        : Math.min(Math.max(offset + limit * 4, 300), 1000);
+      // Resolve the complete visible task ID set for Managers and Team Members at the SQL layer
+      // so pagination covers 100% of their accessible tasks without silent truncation.
+      const scopedIds = await fetchScopedTaskIds(client, access);
+      if (!scopedIds || scopedIds.length === 0) return [];
+
+      // Chunk IN(...) queries to stay well within PostgREST URL limits, apply SQL filters,
+      // sort deterministically by created_at DESC, then paginate cleanly.
+      const CHUNK = 200;
+      const matchingMeta: Array<{ id: string; created_at: string }> = [];
+      for (let i = 0; i < scopedIds.length; i += CHUNK) {
+        const slice = scopedIds.slice(i, i + CHUNK);
+        // deno-lint-ignore no-explicit-any
+        let q: any = client.from("tasks").select("id, created_at").in("id", slice);
+        q = applyFilters(q);
+        const { data, error } = await q;
+        if (error) throw new Error(error.message);
+        for (const row of (data || []) as Array<{ id: string; created_at: string }>) {
+          matchingMeta.push(row);
+        }
+      }
+
+      matchingMeta.sort((a, b) =>
+        String(b.created_at || "").localeCompare(String(a.created_at || "")),
+      );
+      const pageIds = matchingMeta.slice(offset, offset + limit).map((r) => r.id);
+      if (pageIds.length === 0) return [];
 
       return listEmbedded(
         client,
         access,
-        (q) => {
-          // deno-lint-ignore no-explicit-any
-          let qq: any = q;
-          if (args.status) qq = qq.eq("status", String(args.status));
-          const normP = normalizeDbPriority(args.priority);
-          if (normP) qq = qq.eq("priority", normP);
-          if (requestedDept) qq = qq.eq("department_id", requestedDept);
-          if (resolvedProjectId) qq = qq.eq("project_id", resolvedProjectId);
-          if (memberTaskIds) {
-            qq = qq.in("id", memberTaskIds.slice(0, 500));
-            return qq;
-          }
-          if (access.hasFullAccess || access.isHR) {
-            return qq.range(offset, offset + limit - 1);
-          }
-          return qq;
-        },
-        fetchWindow,
-        access.hasFullAccess || access.isHR ? undefined : { offset, limit },
+        (q) => q.in("id", pageIds),
+        pageIds.length,
       );
     },
   },

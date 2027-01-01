@@ -5,6 +5,7 @@ import {
   assertDepartmentInScope,
   canViewTask,
   extractTaskAssigneeIds,
+  fetchScopedTaskIds,
   filterDepartmentsInScope,
   filterTeamMembersInScope,
   type McpAccessContext,
@@ -32,20 +33,50 @@ async function fetchScopedReportTasks(
     assertDepartmentInScope(access, deptId, "generate a report for this department");
   }
 
-  let q = client
-    .from("tasks")
-    .select("id, title, status, priority, due_date, department_id, created_by, created_at, task_assignees ( user_id )")
-    .order("created_at", { ascending: false })
-    .limit(1000);
-  if (args.status) q = q.eq("status", String(args.status));
-  if (deptId) q = q.eq("department_id", deptId);
-  if (args.from) q = q.gte("created_at", String(args.from));
-  if (args.to) q = q.lte("created_at", `${String(args.to)}T23:59:59`);
+  const selectCols =
+    "id, title, status, priority, due_date, department_id, created_by, created_at, task_assignees ( user_id )";
 
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
+  if (access.hasFullAccess || access.isHR) {
+    const out: TaskRow[] = [];
+    const PAGE = 1000;
+    for (let offset = 0; ; offset += PAGE) {
+      let q = client
+        .from("tasks")
+        .select(selectCols)
+        .order("created_at", { ascending: false })
+        .range(offset, offset + PAGE - 1);
+      if (args.status) q = q.eq("status", String(args.status));
+      if (deptId) q = q.eq("department_id", deptId);
+      if (args.from) q = q.gte("created_at", String(args.from));
+      if (args.to) q = q.lte("created_at", `${String(args.to)}T23:59:59`);
+      const { data, error } = await q;
+      if (error) throw new Error(error.message);
+      const batch = (data || []) as TaskRow[];
+      out.push(...batch);
+      if (batch.length < PAGE) break;
+    }
+    return out;
+  }
 
-  const rows = (data || []) as TaskRow[];
+  const scopedIds = await fetchScopedTaskIds(client, access);
+  if (!scopedIds || scopedIds.length === 0) return [];
+
+  const rows: TaskRow[] = [];
+  const CHUNK = 200;
+  for (let i = 0; i < scopedIds.length; i += CHUNK) {
+    let q = client
+      .from("tasks")
+      .select(selectCols)
+      .in("id", scopedIds.slice(i, i + CHUNK))
+      .order("created_at", { ascending: false });
+    if (args.status) q = q.eq("status", String(args.status));
+    if (deptId) q = q.eq("department_id", deptId);
+    if (args.from) q = q.gte("created_at", String(args.from));
+    if (args.to) q = q.lte("created_at", `${String(args.to)}T23:59:59`);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    rows.push(...((data || []) as TaskRow[]));
+  }
   return rows.filter((t) => canViewTask(access, t));
 }
 

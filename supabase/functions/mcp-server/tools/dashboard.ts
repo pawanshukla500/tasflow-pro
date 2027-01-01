@@ -1,6 +1,11 @@
 import { type McpTool, objectSchema } from "./types.ts";
 import { istToday, istAddDays } from "../../_shared/ist.ts";
-import { assertDepartmentInScope, canViewTask, extractTaskAssigneeIds } from "./rbac.ts";
+import {
+  assertDepartmentInScope,
+  canViewTask,
+  extractTaskAssigneeIds,
+  fetchScopedTaskIds,
+} from "./rbac.ts";
 
 interface DashboardTaskRow {
   id: string;
@@ -22,20 +27,48 @@ async function fetchScopedDashboardTasks(
     assertDepartmentInScope(access, opts.departmentId, "view tasks in this department");
   }
 
-  let q = client
-    .from("tasks")
-    .select("id, title, status, priority, due_date, department_id, created_by, task_assignees ( user_id )")
-    .order("created_at", { ascending: false })
-    .limit(1000);
+  const selectCols =
+    "id, title, status, priority, due_date, department_id, created_by, task_assignees ( user_id )";
 
-  if (opts.departmentId) q = q.eq("department_id", opts.departmentId);
-  if (opts.from) q = q.gte("due_date", opts.from);
-  if (opts.to) q = q.lte("due_date", opts.to);
+  if (access.hasFullAccess || access.isHR) {
+    const out: DashboardTaskRow[] = [];
+    const PAGE = 1000;
+    for (let offset = 0; ; offset += PAGE) {
+      let q = client
+        .from("tasks")
+        .select(selectCols)
+        .order("created_at", { ascending: false })
+        .range(offset, offset + PAGE - 1);
+      if (opts.departmentId) q = q.eq("department_id", opts.departmentId);
+      if (opts.from) q = q.gte("due_date", opts.from);
+      if (opts.to) q = q.lte("due_date", opts.to);
+      const { data, error } = await q;
+      if (error) throw new Error(error.message);
+      const batch = (data || []) as DashboardTaskRow[];
+      out.push(...batch);
+      if (batch.length < PAGE) break;
+    }
+    return out;
+  }
 
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
+  const scopedIds = await fetchScopedTaskIds(client, access);
+  if (!scopedIds || scopedIds.length === 0) return [];
 
-  const rows = (data || []) as DashboardTaskRow[];
+  const rows: DashboardTaskRow[] = [];
+  const CHUNK = 200;
+  for (let i = 0; i < scopedIds.length; i += CHUNK) {
+    let q = client
+      .from("tasks")
+      .select(selectCols)
+      .in("id", scopedIds.slice(i, i + CHUNK))
+      .order("created_at", { ascending: false });
+    if (opts.departmentId) q = q.eq("department_id", opts.departmentId);
+    if (opts.from) q = q.gte("due_date", opts.from);
+    if (opts.to) q = q.lte("due_date", opts.to);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    rows.push(...((data || []) as DashboardTaskRow[]));
+  }
   return rows.filter((t) => canViewTask(access, t));
 }
 

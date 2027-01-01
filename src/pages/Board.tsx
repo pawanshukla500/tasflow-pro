@@ -164,6 +164,8 @@ interface BoardCardProps {
   onDelete: (task: TaskRow) => void;
   isOverlay?: boolean;
   overlayHint?: { text: string; tone: "valid" | "blocked" } | null;
+  dragHandleRef?: (element: HTMLElement | null) => void;
+  dragHandleProps?: Record<string, unknown>;
 }
 
 const BoardCardSurface = memo(function BoardCardSurface({
@@ -177,6 +179,8 @@ const BoardCardSurface = memo(function BoardCardSurface({
   onDelete,
   isOverlay = false,
   overlayHint = null,
+  dragHandleRef,
+  dragHandleProps,
 }: BoardCardProps) {
   const isOverdue = Boolean(task.due_date && task.due_date < today && task.status !== "done");
   const tier = taskPriorityToTier(task.priority);
@@ -210,16 +214,29 @@ const BoardCardSurface = memo(function BoardCardSurface({
 
       <div className="flex items-start justify-between gap-1.5">
         <div className="flex items-start gap-1 min-w-0 flex-1">
-          {allowed.length > 0 && (
-            <GripVertical
-              className="h-3.5 w-3.5 mt-0.5 text-muted-foreground/45 shrink-0"
-              aria-hidden="true"
-            />
-          )}
+          {allowed.length > 0 &&
+            (isOverlay ? (
+              <span
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground shrink-0"
+                aria-hidden="true"
+              >
+                <GripVertical className="h-3.5 w-3.5" />
+              </span>
+            ) : (
+              <button
+                type="button"
+                ref={dragHandleRef}
+                {...dragHandleProps}
+                aria-label={`Drag ${task.title}`}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/70 touch-none cursor-grab active:cursor-grabbing shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              >
+                <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ))}
           <button
             type="button"
             onClick={() => onInspect(task)}
-            className="flex-1 text-left text-[13px] font-medium text-foreground leading-snug line-clamp-2 hover:text-primary cursor-pointer"
+            className="flex-1 text-left text-[13px] font-medium text-foreground leading-snug line-clamp-2 hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:underline"
           >
             {task.title}
           </button>
@@ -376,24 +393,37 @@ const BoardCardSurface = memo(function BoardCardSurface({
 
 const DraggableBoardCard = memo(function DraggableBoardCard(props: BoardCardProps) {
   const canDrag = props.allowed.length > 0;
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({
     id: props.task.id,
     disabled: !canDrag,
     data: { task: props.task },
   });
 
+  // Keep ARIA attributes and touch-none strictly on the grip handle button (zero nested
+  // interactive controls and unrestricted horizontal/vertical touch swiping on cards),
+  // while forwarding desktop mouse drags from non-interactive card body areas smoothly.
+  const handleCardMousePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!canDrag || e.pointerType === "touch") return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, [role='menuitem']")) return;
+    listeners?.onPointerDown?.(e);
+  };
+
   return (
     <div
       ref={setNodeRef}
-      {...(canDrag ? listeners : {})}
-      {...(canDrag ? attributes : {})}
+      onPointerDown={handleCardMousePointerDown}
       className={cn(
         "rounded-lg transition-opacity duration-150",
-        canDrag ? "touch-pan-y cursor-grab active:cursor-grabbing" : "cursor-pointer",
+        canDrag && "cursor-grab active:cursor-grabbing",
         isDragging && "opacity-30 ring-1 ring-dashed ring-primary/45",
       )}
     >
-      <BoardCardSurface {...props} />
+      <BoardCardSurface
+        {...props}
+        dragHandleRef={canDrag ? setActivatorNodeRef : undefined}
+        dragHandleProps={canDrag ? { ...listeners, ...attributes } : undefined}
+      />
     </div>
   );
 });
@@ -539,7 +569,7 @@ const KanbanColumn = memo(function KanbanColumn({
         )}
 
         {tasks.length === 0 && !showDropBanner && (
-          <p className="text-[11px] text-muted-foreground/70 text-center py-8">No issues</p>
+          <p className="text-[11px] text-muted-foreground text-center py-8">No issues</p>
         )}
       </div>
     </div>

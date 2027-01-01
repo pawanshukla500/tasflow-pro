@@ -177,11 +177,23 @@ describe("MCP Role-Based Access Control (RBAC)", () => {
       expect(() => assertCanAssignUsers(ADMIN, ["u-emp-ops-1", "u-emp-sales-1"])).not.toThrow();
     });
 
-    it("Department Manager sees and manages Operations tasks but is blocked from Sales", () => {
+    it("Department Manager sees and manages Operations tasks but is blocked from Sales and matches web metadata edit rules", () => {
+      const adminCreatedOpsTask = {
+        id: "t-ops-admin",
+        department_id: DEPT_OPS,
+        created_by: "u-admin",
+        assignee_ids: ["u-emp-ops-2"],
+        status: "pending_review",
+      };
       expect(canViewTask(MANAGER_OPS, opsTeammateTask)).toBe(true);
       expect(canViewTask(MANAGER_OPS, memberOwnAssignedTask)).toBe(true);
+      expect(canViewTask(MANAGER_OPS, adminCreatedOpsTask)).toBe(true);
       expect(canViewTask(MANAGER_OPS, salesTask)).toBe(false);
-      expect(canEditTaskMetadata(MANAGER_OPS, opsTeammateTask)).toBe(true);
+      // Matches src/lib/taskPermissions.ts: manager edits metadata on own created tasks,
+      // and may review/approve colleague tasks in their managed department without rewriting metadata.
+      expect(canEditTaskMetadata(MANAGER_OPS, opsTeammateTask)).toBe(true); // created_by u-mgr
+      expect(canEditTaskMetadata(MANAGER_OPS, adminCreatedOpsTask)).toBe(false);
+      expect(allowedStatusesForTask(MANAGER_OPS, adminCreatedOpsTask)).toContain("done");
       expect(canEditTaskMetadata(MANAGER_OPS, salesTask)).toBe(false);
       expect(canDeleteTask(MANAGER_OPS, opsTeammateTask)).toBe(true); // created_by u-mgr
       expect(canDeleteTask(MANAGER_OPS, salesTask)).toBe(false);
@@ -210,11 +222,13 @@ describe("MCP Role-Based Access Control (RBAC)", () => {
   });
 
   describe("Projects, Goals, KRAs/KPIs, Workflows, and Tool Policy", () => {
-    const opsProject = { id: "p-ops", department_id: DEPT_OPS, created_by: "u-mgr" };
-    const salesProject = { id: "p-sales", department_id: DEPT_SALES, created_by: "u-emp-sales-1" };
+    const opsProject = { id: "p-ops", organization_id: ORG, department_id: DEPT_OPS, created_by: "u-mgr" };
+    const salesProject = { id: "p-sales", organization_id: ORG, department_id: DEPT_SALES, created_by: "u-emp-sales-1" };
+    const otherOrgProject = { id: "p-other-org", organization_id: "org-2", department_id: DEPT_OPS, created_by: "u-ext" };
 
-    it("enforces project visibility, management, and deletion by role", () => {
+    it("enforces project visibility, cross-org isolation, management, and deletion by role", () => {
       expect(canViewProject(ADMIN, salesProject)).toBe(true);
+      expect(canViewProject(ADMIN, otherOrgProject)).toBe(false);
       expect(canDeleteProject(DIRECTOR, salesProject)).toBe(true);
 
       expect(canViewProject(MANAGER_OPS, opsProject)).toBe(true);

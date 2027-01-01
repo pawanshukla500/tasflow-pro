@@ -169,17 +169,19 @@ export const inboxTools: McpTool[] = [
       if (participants.length === 0) throw new Error("At least one participant is required");
 
       const orgId = organizationId ?? access.organizationId;
-      if (orgId) {
-        const { data: validProfiles } = await client
-          .from("profiles")
-          .select("id")
-          .eq("organization_id", orgId)
-          .in("id", participants);
-        const validSet = new Set((validProfiles || []).map((p) => p.id));
-        const outsideOrg = participants.filter((pid) => !validSet.has(pid));
-        if (outsideOrg.length > 0) {
-          throw new Error("All conversation participants must belong to your organization.");
-        }
+      if (!orgId) {
+        throw new Error("Organization membership is required to start a conversation.");
+      }
+      const { data: validProfiles, error: profErr } = await client
+        .from("profiles")
+        .select("id")
+        .eq("organization_id", orgId)
+        .in("id", participants);
+      if (profErr) throw new Error(profErr.message);
+      const validSet = new Set((validProfiles || []).map((p) => p.id));
+      const outsideOrg = participants.filter((pid) => !validSet.has(pid));
+      if (outsideOrg.length > 0) {
+        throw new Error("All conversation participants must belong to your organization.");
       }
 
       const isGroup = args.is_group !== undefined ? Boolean(args.is_group) : participants.length > 1;

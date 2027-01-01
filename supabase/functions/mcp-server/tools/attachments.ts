@@ -2,6 +2,8 @@ import { type McpTool, objectSchema, permissionError } from "./types.ts";
 import { assertCanViewTask, canDeleteTask, fetchTaskForRbac } from "./rbac.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const MAX_REDIRECTS = 3;
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 function decodeBase64(b64: string): Uint8Array {
   const clean = b64.replace(/^data:[^;]+;base64,/, "");
@@ -11,7 +13,38 @@ function decodeBase64(b64: string): Uint8Array {
   return bytes;
 }
 
-function assertSafeAttachmentUrl(rawUrl: string): URL {
+function isPrivateIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true; // link-local & cloud metadata (169.254.169.254)
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  if (a >= 224) return true; // multicast / reserved
+  return false;
+}
+
+function isPrivateIpv6(rawIp: string): boolean {
+  const ip = rawIp.toLowerCase().replace(/^\[|\]$/g, "");
+  if (ip === "::" || ip === "::1") return true;
+  if (ip.startsWith("fe80:") || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("ff")) {
+    return true;
+  }
+  const mappedV4 = ip.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mappedV4) return isPrivateIpv4(mappedV4[1]);
+  return false;
+}
+
+function isIpLiteral(host: string): boolean {
+  const stripped = host.replace(/^\[|\]$/g, "");
+  return /^\d+\.\d+\.\d+\.\d+$/.test(stripped) || stripped.includes(":");
+}
+
+async function assertSafeAttachmentUrl(rawUrl: string): Promise<URL> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -21,18 +54,65 @@ function assertSafeAttachmentUrl(rawUrl: string): URL {
   if (parsed.protocol !== "https:") {
     throw new Error("source_url must use https://");
   }
-  const host = parsed.hostname.toLowerCase();
+  if (parsed.username || parsed.password) {
+    throw new Error("source_url cannot include embedded credentials");
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
   if (
+    !host ||
     host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
+    host.endsWith(".localhost") ||
     host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.)/.test(host)
+    host.endsWith(".internal")
   ) {
     throw new Error("source_url cannot target private or local network hosts");
   }
+
+  if (isIpLiteral(host)) {
+    const bare = host.replace(/^\[|\]$/g, "");
+    const blocked = bare.includes(":") ? isPrivateIpv6(bare) : isPrivateIpv4(bare);
+    if (blocked) throw new Error("source_url cannot target private or local network IPs");
+    return parsed;
+  }
+
+  // Resolve DNS A/AAAA records to prevent hostnames pointing to internal/metadata IPs.
+  let resolvedAny = false;
+  for (const recordType of ["A", "AAAA"] as const) {
+    try {
+      const addrs = await Deno.resolveDns(host, recordType);
+      for (const addr of addrs) {
+        resolvedAny = true;
+        if (recordType === "A" ? isPrivateIpv4(addr) : isPrivateIpv6(addr)) {
+          throw new Error("source_url resolves to a restricted private or internal network address");
+        }
+      }
+    } catch (err) {
+      const msg = (err as Error)?.message || "";
+      if (/restricted private/i.test(msg)) throw err;
+    }
+  }
+  if (!resolvedAny) {
+    throw new Error("Could not safely resolve source_url hostname");
+  }
   return parsed;
+}
+
+async function fetchSafeExternalFile(initialUrl: string): Promise<Response> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const safeUrl = await assertSafeAttachmentUrl(currentUrl);
+    const res = await fetch(safeUrl.toString(), { redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) throw new Error(`Redirect response missing Location header (HTTP ${res.status})`);
+      if (hop === MAX_REDIRECTS) throw new Error("Too many redirects while fetching source_url");
+      currentUrl = new URL(location, safeUrl).toString();
+      continue;
+    }
+    if (!res.ok) throw new Error(`Could not fetch source_url (HTTP ${res.status})`);
+    return res;
+  }
+  throw new Error("Could not fetch source_url");
 }
 
 export const attachmentTools: McpTool[] = [
@@ -82,14 +162,24 @@ export const attachmentTools: McpTool[] = [
 
       let blob: Blob;
       if (args.source_url) {
-        const safeUrl = assertSafeAttachmentUrl(String(args.source_url));
-        const res = await fetch(safeUrl.toString());
-        if (!res.ok) throw new Error(`Could not fetch source_url (HTTP ${res.status})`);
-        blob = new Blob([new Uint8Array(await res.arrayBuffer())], {
+        const res = await fetchSafeExternalFile(String(args.source_url));
+        const contentLen = Number(res.headers.get("content-length") || "0");
+        if (contentLen > MAX_ATTACHMENT_BYTES) {
+          throw new Error("Remote attachment exceeds maximum allowed size (25 MB)");
+        }
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+          throw new Error("Remote attachment exceeds maximum allowed size (25 MB)");
+        }
+        blob = new Blob([bytes], {
           type: args.mime_type ? mime : (res.headers.get("content-type") || mime),
         });
       } else if (args.content_base64) {
-        blob = new Blob([decodeBase64(String(args.content_base64))], { type: mime });
+        const bytes = decodeBase64(String(args.content_base64));
+        if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+          throw new Error("Attachment exceeds maximum allowed size (25 MB)");
+        }
+        blob = new Blob([bytes], { type: mime });
       } else {
         throw new Error("Provide either source_url or content_base64");
       }

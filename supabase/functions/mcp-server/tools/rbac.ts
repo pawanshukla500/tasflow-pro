@@ -381,13 +381,6 @@ export function assertCanViewTask(access: McpAccessContext, task: TaskLike | nul
 export function canEditTaskMetadata(access: McpAccessContext, task: TaskLike): boolean {
   if (access.hasFullAccess || access.isHR) return true;
   if (task.created_by === access.userId) return true;
-  if (
-    access.isManager &&
-    task.department_id &&
-    access.departmentIds?.includes(task.department_id)
-  ) {
-    return true;
-  }
   return false;
 }
 
@@ -483,6 +476,13 @@ export function canViewProject(
   project: ProjectLike,
   accessibleTaskProjectIds?: Set<string>,
 ): boolean {
+  if (
+    access.organizationId &&
+    project.organization_id &&
+    project.organization_id !== access.organizationId
+  ) {
+    return false;
+  }
   if (access.hasFullAccess || access.isHR) return true;
   if (project.created_by === access.userId || project.lead_id === access.userId) return true;
   if (accessibleTaskProjectIds?.has(project.id)) return true;
@@ -796,4 +796,81 @@ export async function fetchTaskForRbac(
     ...baseTask,
     assignee_ids: ((assignees as Array<{ user_id: string }> | null) || []).map((a) => a.user_id),
   };
+}
+
+/**
+ * Fetch ALL matching rows from a simple paginated Supabase query without hitting
+ * PostgREST's default 1000-row cap.
+ */
+async function fetchAllIds(
+  buildPage: (from: number, to: number) => Promise<{ data: unknown[] | null; error: { message: string } | null }>,
+  extractId: (row: Record<string, unknown>) => string | null,
+): Promise<string[]> {
+  const PAGE = 1000;
+  const ids: string[] = [];
+  for (let offset = 0; ; offset += PAGE) {
+    const { data, error } = await buildPage(offset, offset + PAGE - 1);
+    if (error) throw new Error(error.message);
+    const batch = (data || []) as Record<string, unknown>[];
+    for (const row of batch) {
+      const id = extractId(row);
+      if (id) ids.push(id);
+    }
+    if (batch.length < PAGE) break;
+  }
+  return ids;
+}
+
+/**
+ * Resolve the complete set of task IDs visible to a Department Manager or Team Member
+ * at the SQL layer (with zero 500-ID or 1000-row silent truncation).
+ * Returns `null` for Admin/MD/HR callers who have organization-wide visibility.
+ */
+export async function fetchScopedTaskIds(
+  client: QueryClient,
+  access: McpAccessContext,
+): Promise<string[] | null> {
+  if (access.hasFullAccess || access.isHR) return null;
+
+  const targetUserIds = access.isMember
+    ? [access.userId]
+    : [...(access.visibleUserIds || new Set([access.userId]))];
+
+  const [assignedIds, createdIds, deptIds] = await Promise.all([
+    targetUserIds.length > 0
+      ? fetchAllIds(
+          (from, to) =>
+            client
+              .from("task_assignees")
+              .select("task_id")
+              .in("user_id", targetUserIds)
+              .range(from, to),
+          (row) => (row.task_id ? String(row.task_id) : null),
+        )
+      : Promise.resolve([]),
+    targetUserIds.length > 0
+      ? fetchAllIds(
+          (from, to) =>
+            client
+              .from("tasks")
+              .select("id")
+              .in("created_by", targetUserIds)
+              .range(from, to),
+          (row) => (row.id ? String(row.id) : null),
+        )
+      : Promise.resolve([]),
+    access.isManager && access.departmentIds && access.departmentIds.length > 0
+      ? fetchAllIds(
+          (from, to) =>
+            client
+              .from("tasks")
+              .select("id")
+              .in("department_id", access.departmentIds)
+              .range(from, to),
+          (row) => (row.id ? String(row.id) : null),
+        )
+      : Promise.resolve([]),
+  ]);
+
+  return [...new Set([...assignedIds, ...createdIds, ...deptIds])];
 }

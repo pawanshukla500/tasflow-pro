@@ -36,14 +36,18 @@ async function findOrCreateProject(
   description?: string,
 ) {
   const { client, userId, organizationId, access } = ctx;
+  const orgId = organizationId ?? access.organizationId ?? null;
   const accessibleTaskProjectIds = await fetchAccessibleTaskProjectIds(client, access);
 
-  const { data: candidates, error: findErr } = await client
+  let q = client
     .from("projects")
-    .select("id, name, description, status, department_id, created_by, lead_id")
+    .select("id, name, description, status, organization_id, department_id, created_by, lead_id")
     .eq("status", "active")
     .ilike("name", escapeIlikeExact(name))
     .limit(10);
+  if (orgId) q = q.eq("organization_id", orgId);
+
+  const { data: candidates, error: findErr } = await q;
   if (findErr) throw new Error(findErr.message);
 
   const visibleMatch = (candidates || []).find((p) =>
@@ -280,8 +284,12 @@ export const codingWorkTools: McpTool[] = [
 
       if (existingTask) {
         const rbacTask = await fetchTaskForRbac(client, existingTask.id);
-        const canEditMeta = rbacTask ? canEditTaskMetadata(access, rbacTask) : true;
-        const allowed = rbacTask ? allowedStatusesForTask(access, rbacTask) : [...CODING_STATUSES];
+        if (!rbacTask) {
+          throw new Error("Task not found or not accessible under your role.");
+        }
+        assertCanViewTask(access, rbacTask);
+        const canEditMeta = canEditTaskMetadata(access, rbacTask);
+        const allowed = allowedStatusesForTask(access, rbacTask);
         const safeStatus = allowed.includes(status) ? status : existingTask.status;
 
         const patch: Record<string, unknown> = { status: safeStatus };

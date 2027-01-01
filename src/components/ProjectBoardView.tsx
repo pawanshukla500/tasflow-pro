@@ -108,6 +108,8 @@ interface ProjectCardProps {
   onOpenTask: (task: TaskRow) => void;
   isOverlay?: boolean;
   overlayHint?: { text: string; tone: "valid" | "blocked" } | null;
+  dragHandleRef?: (element: HTMLElement | null) => void;
+  dragHandleProps?: Record<string, unknown>;
 }
 
 const ProjectCardSurface = memo(function ProjectCardSurface({
@@ -119,6 +121,8 @@ const ProjectCardSurface = memo(function ProjectCardSurface({
   onOpenTask,
   isOverlay = false,
   overlayHint = null,
+  dragHandleRef,
+  dragHandleProps,
 }: ProjectCardProps) {
   const isOverdue = Boolean(
     task.due_date && task.due_date.slice(0, 10) < today && task.status !== "done",
@@ -152,16 +156,29 @@ const ProjectCardSurface = memo(function ProjectCardSurface({
 
       {/* Title */}
       <div className="flex items-start gap-1">
-        {canDrag && (
-          <GripVertical
-            className="h-3.5 w-3.5 mt-0.5 text-muted-foreground/45 shrink-0"
-            aria-hidden="true"
-          />
-        )}
+        {canDrag &&
+          (isOverlay ? (
+            <span
+              className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground shrink-0"
+              aria-hidden="true"
+            >
+              <GripVertical className="h-3.5 w-3.5" />
+            </span>
+          ) : (
+            <button
+              type="button"
+              ref={dragHandleRef}
+              {...dragHandleProps}
+              aria-label={`Drag ${task.title}`}
+              className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/70 touch-none cursor-grab active:cursor-grabbing shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            >
+              <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ))}
         <button
           type="button"
           onClick={() => onOpenTask(task)}
-          className="flex-1 text-left text-[13px] font-medium text-foreground leading-snug line-clamp-2 hover:text-primary cursor-pointer"
+          className="flex-1 text-left text-[13px] font-medium text-foreground leading-snug line-clamp-2 hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:underline"
         >
           {task.title}
         </button>
@@ -246,24 +263,36 @@ const ProjectCardSurface = memo(function ProjectCardSurface({
 });
 
 const DraggableProjectCard = memo(function DraggableProjectCard(props: ProjectCardProps) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({
     id: props.task.id,
     disabled: !props.canDrag,
     data: { task: props.task },
   });
 
+  // Restrict touch-none and ARIA button attributes to the explicit grip handle so touch
+  // users retain full horizontal/vertical board scrolling and no interactive elements nest.
+  const handleCardMousePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!props.canDrag || e.pointerType === "touch") return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, [role='menuitem']")) return;
+    listeners?.onPointerDown?.(e);
+  };
+
   return (
     <div
       ref={setNodeRef}
-      {...(props.canDrag ? listeners : {})}
-      {...(props.canDrag ? attributes : {})}
+      onPointerDown={handleCardMousePointerDown}
       className={cn(
         "rounded-lg transition-opacity duration-150",
-        props.canDrag ? "touch-pan-y cursor-grab active:cursor-grabbing" : "cursor-pointer",
+        props.canDrag && "cursor-grab active:cursor-grabbing",
         isDragging && "opacity-30 ring-1 ring-dashed ring-primary/45",
       )}
     >
-      <ProjectCardSurface {...props} />
+      <ProjectCardSurface
+        {...props}
+        dragHandleRef={props.canDrag ? setActivatorNodeRef : undefined}
+        dragHandleProps={props.canDrag ? { ...listeners, ...attributes } : undefined}
+      />
     </div>
   );
 });
@@ -429,7 +458,7 @@ const ProjectBoardColumn = memo(function ProjectBoardColumn({
         )}
 
         {colTasks.length === 0 && !showDropBanner && (
-          <p className="text-[11px] text-muted-foreground/70 text-center py-8">No issues</p>
+          <p className="text-[11px] text-muted-foreground text-center py-8">No issues</p>
         )}
       </div>
     </section>
