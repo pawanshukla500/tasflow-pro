@@ -75,8 +75,21 @@ export function requiredEnv(key: string): string {
   return value;
 }
 
+export function googleRedirectUri(): string {
+  const configured = Deno.env.get("GOOGLE_OAUTH_REDIRECT_URI")?.trim();
+  if (configured) return configured;
+  const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
+  if (!supabaseUrl) throw new Error("GOOGLE_OAUTH_REDIRECT_URI is not configured");
+  return `${supabaseUrl}/functions/v1/google-oauth-callback`;
+}
+
 async function encryptionKey(): Promise<CryptoKey> {
-  const secret = requiredEnv("GOOGLE_TOKEN_ENCRYPTION_KEY");
+  const explicit =
+    Deno.env.get("GOOGLE_TOKEN_ENCRYPTION_KEY")?.trim() ||
+    Deno.env.get("EMAIL_TOKEN_ENCRYPTION_KEY")?.trim();
+  const serviceRole = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
+  const secret = explicit || (serviceRole ? `taskflow-mail-v1:${serviceRole}` : "");
+  if (!secret) throw new Error("Encryption key material is not configured");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
   return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
@@ -125,7 +138,7 @@ export async function exchangeCodeForTokens(code: string) {
       code,
       client_id: requiredEnv("GOOGLE_OAUTH_CLIENT_ID"),
       client_secret: requiredEnv("GOOGLE_OAUTH_CLIENT_SECRET"),
-      redirect_uri: requiredEnv("GOOGLE_OAUTH_REDIRECT_URI"),
+      redirect_uri: googleRedirectUri(),
       grant_type: "authorization_code",
     }),
   });

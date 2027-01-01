@@ -71,6 +71,7 @@ Deno.serve(async (req) => {
         user_id: stateRow.user_id,
         organization_id: stateRow.organization_id,
         provider: "gmail_oauth",
+        auth_mode: "oauth",
         email_address: normalizedEmail,
         display_name: googleUser.name ?? normalizedEmail,
         status: "connected",
@@ -84,21 +85,6 @@ Deno.serve(async (req) => {
       if (emailAccountErr) {
         console.error("Failed to upsert Gmail inbox account:", emailAccountErr);
         throw new Error(`Gmail inbox account setup failed: ${emailAccountErr.message}`);
-      }
-      // Disable any previous Gmail OAuth row for a different Google email so stale inbox sync stops.
-      const { error: staleErr } = await admin
-        .from("user_email_accounts")
-        .update({
-          status: "disconnected",
-          sync_enabled: false,
-          last_error: "Replaced by a newer connected Google account",
-        })
-        .eq("user_id", stateRow.user_id)
-        .eq("provider", "gmail_oauth")
-        .neq("email_address", normalizedEmail);
-      if (staleErr) {
-        console.error("Failed to disable superseded Gmail inbox account:", staleErr);
-        throw new Error(`Failed to retire previous Gmail inbox account: ${staleErr.message}`);
       }
       gmailAccountConnected = true;
     } else {

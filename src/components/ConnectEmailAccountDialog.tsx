@@ -3,7 +3,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -13,48 +12,85 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import {
-  Mail,
-  ShieldCheck,
-  Server,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
   ExternalLink,
   Loader2,
-  Sparkles,
-  CheckCircle2,
   Lock,
-  Copy,
-  AlertCircle,
+  Mail,
+  Server,
+  ShieldCheck,
+  Sparkles,
+  Wand2,
 } from "lucide-react";
 import {
   EMAIL_PROVIDER_PRESETS,
-  type EmailBackendMode,
-  type EmailProviderPreset,
+  detectEmailProviderFromAddress,
+  discoverEmailProvider,
+  getOutlookOAuthStatus,
   type ConnectImapInput,
+  type DiscoveredMailProvider,
+  type EmailBackendMode,
+  type EmailProvider,
+  type EmailProviderPreset,
+  type OutlookOAuthStatus,
 } from "@/lib/emailIntegration";
 import { getGoogleOAuthStatus, type GoogleOAuthStatus } from "@/lib/googleIntegration";
-import { cn } from "@/lib/utils";
 import { AiBrandIcon } from "@/components/AiBrandIcon";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 interface ConnectEmailAccountDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialPresetId?: string | null;
   backendMode: EmailBackendMode;
-  onConnectGmailOAuth: (redirectTo?: string) => Promise<void>;
+  onConnectGmailOAuth: (
+    redirectTo?: string,
+    loginHint?: string,
+  ) => Promise<{ mode: "redirect" | "popup" } | void>;
+  onConnectOutlookOAuth?: (redirectTo?: string, loginHint?: string) => Promise<void>;
   onConnectImap: (input: ConnectImapInput) => Promise<unknown>;
-  onConnectPreviewMailbox: (emailAddress: string, displayName?: string) => Promise<unknown>;
+  onConnectPreviewMailbox: (
+    emailAddress: string,
+    displayName?: string,
+    provider?: EmailProvider,
+  ) => Promise<unknown>;
   onAfterConnect?: () => Promise<void> | void;
 }
 
+type WizardStep = "choose" | "imap";
+
+const QUICK_IMAP_CHIPS = [
+  { id: "zoho_imap", label: "Zoho Mail" },
+  { id: "yahoo_imap", label: "Yahoo" },
+  { id: "icloud_imap", label: "iCloud" },
+  { id: "fastmail_imap", label: "Fastmail" },
+  { id: "gmail_imap", label: "Gmail App Password" },
+  { id: "custom_imap", label: "Custom IMAP" },
+] as const;
+
+/**
+ * Asana / Monday.com-style universal Connect Mail Account wizard.
+ * Any user can connect Gmail (1-click OAuth / Google popup), Outlook / Microsoft 365
+ * (Microsoft Graph OAuth 2.0), or any custom email address with automatic MX/domain discovery.
+ */
 export function ConnectEmailAccountDialog({
   open,
   onOpenChange,
+  initialPresetId,
   backendMode,
   onConnectGmailOAuth,
+  onConnectOutlookOAuth,
   onConnectImap,
   onConnectPreviewMailbox,
   onAfterConnect,
 }: ConnectEmailAccountDialogProps) {
-  const [selectedPresetId, setSelectedPresetId] = useState<string>("gmail_oauth");
+  const [step, setStep] = useState<WizardStep>("choose");
+  const [quickEmail, setQuickEmail] = useState("");
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
@@ -63,73 +99,154 @@ export function ConnectEmailAccountDialog({
   const [smtpHost, setSmtpHost] = useState("smtp.gmail.com");
   const [smtpPort, setSmtpPort] = useState("465");
   const [verifyConnection, setVerifyConnection] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [oauthStatus, setOauthStatus] = useState<GoogleOAuthStatus | null>(null);
+  const [showServerFields, setShowServerFields] = useState(false);
+  const [showAdminDetails, setShowAdminDetails] = useState(false);
+  const [detected, setDetected] = useState<DiscoveredMailProvider | null>(null);
+  const [activePreset, setActivePreset] = useState<EmailProviderPreset | null>(null);
+  const [busyAction, setBusyAction] = useState<"gmail" | "outlook" | "discover" | "imap" | "preview" | null>(null);
+  const [googleStatus, setGoogleStatus] = useState<GoogleOAuthStatus | null>(null);
+  const [outlookStatus, setOutlookStatus] = useState<OutlookOAuthStatus | null>(null);
 
   useEffect(() => {
-    if (!open || selectedPresetId !== "gmail_oauth") return;
+    if (!open) return;
     let active = true;
-    void getGoogleOAuthStatus().then((st) => {
-      if (active) setOauthStatus(st);
+    void Promise.all([getGoogleOAuthStatus(), getOutlookOAuthStatus()]).then(([g, m]) => {
+      if (!active) return;
+      setGoogleStatus(g);
+      setOutlookStatus(m);
     });
     return () => {
       active = false;
     };
-  }, [open, selectedPresetId]);
+  }, [open]);
 
-  const selectedPreset: EmailProviderPreset =
-    EMAIL_PROVIDER_PRESETS.find((p) => p.id === selectedPresetId) || EMAIL_PROVIDER_PRESETS[0];
-
-  const handleSelectPreset = (preset: EmailProviderPreset) => {
-    setSelectedPresetId(preset.id);
-    if (preset.provider === "imap") {
-      setImapHost(preset.imapHost || "");
-      setImapPort(String(preset.imapPort || 993));
-      setSmtpHost(preset.smtpHost || "");
-      setSmtpPort(String(preset.smtpPort || 465));
+  useEffect(() => {
+    if (!open) return;
+    if (!initialPresetId || initialPresetId === "gmail_oauth" || initialPresetId === "outlook_oauth") {
+      setStep("choose");
+      setDetected(null);
+      setActivePreset(null);
+      setShowServerFields(false);
+      return;
     }
+    const preset = EMAIL_PROVIDER_PRESETS.find((p) => p.id === initialPresetId);
+    if (preset && preset.provider === "imap") {
+      applyImapPreset(preset);
+    } else {
+      setStep("choose");
+    }
+  }, [open, initialPresetId]);
+
+  const applyImapPreset = (preset: EmailProviderPreset) => {
+    setActivePreset(preset);
+    setDetected(null);
+    setImapHost(preset.imapHost || "");
+    setImapPort(String(preset.imapPort || 993));
+    setSmtpHost(preset.smtpHost || "");
+    setSmtpPort(String(preset.smtpPort || 465));
+    setShowServerFields(!preset.imapHost);
+    setStep("imap");
   };
 
-  const resetForm = () => {
+  const resetAll = () => {
+    setQuickEmail("");
     setEmail("");
     setDisplayName("");
     setPassword("");
+    setDetected(null);
+    setActivePreset(null);
+    setShowServerFields(false);
+    setStep("choose");
   };
 
-  const handleGmailOAuth = async () => {
-    setSubmitting(true);
+  const handleConnectGmail = async (hint?: string) => {
+    setBusyAction("gmail");
     try {
-      await onConnectGmailOAuth(`${window.location.origin}/inbox`);
+      const res = await onConnectGmailOAuth(`${window.location.origin}/inbox`, hint || quickEmail.trim() || undefined);
+      if (res && res.mode === "popup") {
+        toast.success("Gmail connected. Syncing your inbox…");
+        resetAll();
+        onOpenChange(false);
+        await onAfterConnect?.();
+      }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not launch Google OAuth");
+      toast.error(err instanceof Error ? err.message : "Could not connect Gmail");
     } finally {
-      setSubmitting(false);
+      setBusyAction(null);
     }
   };
 
-  const handlePreviewMailbox = async () => {
-    const addr = email.trim() || "ops@youthnic.shop";
-    setSubmitting(true);
+  const handleConnectOutlook = async (hint?: string) => {
+    if (outlookStatus && !outlookStatus.configured) {
+      // Smoothly pivot into Outlook IMAP/SMTP so the user is never blocked
+      const outlookPreset: EmailProviderPreset = {
+        id: "outlook_imap",
+        name: "Outlook / Microsoft 365",
+        provider: "imap",
+        description: "Connect Outlook.com or Microsoft 365 with App Password over TLS IMAP & SMTP.",
+        imapHost: "outlook.office365.com",
+        imapPort: 993,
+        smtpHost: "smtp.office365.com",
+        smtpPort: 587,
+        helpText: "Create an Outlook App Password or ask your admin to enable Microsoft OAuth.",
+        appPasswordUrl: "https://account.live.com/proofs/manage/additional",
+      };
+      if (hint || quickEmail.trim()) setEmail(hint || quickEmail.trim());
+      applyImapPreset(outlookPreset);
+      toast.info("Microsoft 1-click OAuth is not enabled yet. Connect with your Outlook App Password below.");
+      return;
+    }
+
+    if (!onConnectOutlookOAuth) {
+      toast.error("Outlook OAuth handler is unavailable");
+      return;
+    }
+
+    setBusyAction("outlook");
     try {
-      await onConnectPreviewMailbox(addr, displayName.trim() || "Work Mailbox");
-      toast.success(`Connected ${addr} and synced messages (local preview)`);
-      resetForm();
-      onOpenChange(false);
-      await onAfterConnect?.();
+      await onConnectOutlookOAuth(
+        `${window.location.origin}/inbox`,
+        hint || quickEmail.trim() || undefined,
+      );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to initialize local mailbox");
+      toast.error(err instanceof Error ? err.message : "Could not connect Outlook");
     } finally {
-      setSubmitting(false);
+      setBusyAction(null);
+    }
+  };
+
+  const handleSmartDetectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = quickEmail.trim().toLowerCase();
+    if (!trimmed || !trimmed.includes("@") || !trimmed.includes(".")) {
+      toast.error("Enter a valid email address (for example, you@company.com).");
+      return;
+    }
+
+    setBusyAction("discover");
+    try {
+      const result = await discoverEmailProvider(trimmed);
+      setDetected(result);
+      setEmail(trimmed);
+      setImapHost(result.imapHost);
+      setImapPort(String(result.imapPort || 993));
+      setSmtpHost(result.smtpHost);
+      setSmtpPort(String(result.smtpPort || 465));
+      setShowServerFields(result.detectedVia === "fallback" || !result.imapHost);
+      setActivePreset(null);
+      setStep("imap");
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleSubmitImap = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password.trim() || !imapHost.trim()) {
-      toast.error("Please fill in email address, app password, and IMAP host.");
+      toast.error("Enter your email address, app password, and IMAP server.");
       return;
     }
-    setSubmitting(true);
+    setBusyAction("imap");
     try {
       await onConnectImap({
         email: email.trim(),
@@ -141,325 +258,545 @@ export function ConnectEmailAccountDialog({
         smtpPort: Number(smtpPort) || 465,
         verifyConnection,
       });
-      toast.success(`Connected ${email.trim()}`);
-      resetForm();
+      toast.success(`Connected ${email.trim()} and started syncing messages`);
+      resetAll();
       onOpenChange(false);
       await onAfterConnect?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to connect email account");
+      toast.error(err instanceof Error ? err.message : "Could not connect mailbox");
     } finally {
-      setSubmitting(false);
+      setBusyAction(null);
     }
   };
 
+  const handlePreviewConnect = async (provider: EmailProvider) => {
+    const fallbackAddr =
+      provider === "outlook_oauth" ? "ops@contoso.onmicrosoft.com" : "ops@youthnic.shop";
+    const addr = quickEmail.trim() || email.trim() || fallbackAddr;
+    setBusyAction("preview");
+    try {
+      await onConnectPreviewMailbox(
+        addr,
+        displayName.trim() || (provider === "outlook_oauth" ? "Outlook Work" : "Work Gmail"),
+        provider,
+      );
+      toast.success(`Connected ${addr} (preview mode)`);
+      resetAll();
+      onOpenChange(false);
+      await onAfterConnect?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to initialize preview mailbox");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const liveHint = detectEmailProviderFromAddress(quickEmail);
+  const currentAppPasswordUrl = detected?.appPasswordUrl || activePreset?.appPasswordUrl;
+  const currentProviderTitle = detected?.providerName || activePreset?.name || "Connect Email Account";
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl p-0 overflow-hidden gap-0">
-        <DialogHeader className="px-6 py-4 border-b bg-card">
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) resetAll();
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent
+        className="max-w-[520px] p-0 overflow-hidden gap-0"
+        data-testid="connect-email-dialog"
+      >
+        <DialogHeader className="px-5 py-4 border-b bg-card">
           <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-              <Mail className="h-4 w-4" />
-            </div>
-            <div>
-              <DialogTitle className="text-base font-semibold">Connect email account</DialogTitle>
+            {step === "imap" ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 shrink-0 -ml-1 cursor-pointer"
+                onClick={() => setStep("choose")}
+                aria-label="Back to providers"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Button>
+            ) : (
+              <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <Mail className="h-4 w-4" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <DialogTitle className="text-[15px] font-semibold">
+                {step === "choose" ? "Connect your email" : currentProviderTitle}
+              </DialogTitle>
               <DialogDescription className="text-xs mt-0.5">
-                Sync messages directly into your TaskFlow Inbox and turn action items into tasks.
+                {step === "choose"
+                  ? "Sync your mailbox into TaskFlow Inbox, send replies, and turn emails into tasks."
+                  : "Credentials are AES-256-GCM encrypted and isolated strictly to your account."}
               </DialogDescription>
             </div>
           </div>
         </DialogHeader>
 
-        <div className="grid grid-cols-1 md:grid-cols-[210px_minmax(0,1fr)] min-h-[340px]">
-          {/* Provider list (Huly Configure / Integrations pattern) */}
-          <div className="border-b md:border-b-0 md:border-r bg-sidebar p-2.5 space-y-1">
-            <p className="text-xs font-medium text-muted-foreground px-2 py-1">
-              Providers
-            </p>
-            {EMAIL_PROVIDER_PRESETS.map((preset) => {
-              const active = preset.id === selectedPresetId;
-              return (
+        <div className="p-5 space-y-4 bg-background">
+          {step === "choose" ? (
+            <>
+              {/* Asana / Monday.com-style 1-Click OAuth Providers */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
-                  key={preset.id}
                   type="button"
-                  onClick={() => handleSelectPreset(preset)}
-                  className={cn(
-                    "w-full text-left px-2.5 py-2 rounded-md text-xs font-medium transition-colors flex items-center justify-between gap-2 cursor-pointer",
-                    active
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
-                      : "text-sidebar-foreground/80 hover:bg-muted/70 hover:text-foreground",
-                  )}
+                  data-testid="connect-gmail-btn"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleConnectGmail()}
+                  className="group text-left rounded-lg border border-border bg-card p-3.5 hover:border-primary/50 hover:bg-muted/30 transition-colors cursor-pointer space-y-2.5 disabled:opacity-60"
                 >
-                  <span className="flex items-center gap-2 min-w-0 truncate">
-                    {preset.id.startsWith("gmail") ? (
-                      <AiBrandIcon brand="google" size={14} />
-                    ) : preset.id.startsWith("outlook") ? (
-                      <AiBrandIcon brand="microsoft" size={14} />
-                    ) : (
-                      <Mail className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="truncate">{preset.name}</span>
-                  </span>
-                  {preset.provider === "gmail_oauth" && (
-                    <Badge variant="secondary" className="text-[9px] px-1.5 py-0 h-4">
-                      OAuth
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="h-9 w-9 rounded-lg bg-muted/70 border border-border/70 flex items-center justify-center shrink-0">
+                      <AiBrandIcon brand="google" size={20} />
+                    </span>
+                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-5">
+                      1-click
                     </Badge>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Configuration panel */}
-          <div className="p-5 flex flex-col justify-between bg-background">
-            {selectedPreset.provider === "gmail_oauth" ? (
-              <div className="space-y-4">
-                <div>
-                  <h3 className="text-sm font-semibold text-foreground">{selectedPreset.name}</h3>
-                  <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-                    {selectedPreset.description}
-                  </p>
-                </div>
-
-                <div className="rounded-lg border bg-card p-3.5 space-y-2.5 text-xs">
-                  <div className="flex items-start gap-2.5">
-                    <ShieldCheck className="h-4 w-4 text-success shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-medium text-foreground">Per-user encrypted OAuth tokens & RLS isolation</p>
-                      <p className="text-muted-foreground mt-0.5">
-                        Every team member authenticates with their own Google account. Tokens are AES-256-GCM encrypted server-side and messages are scoped strictly to your user ID.
-                      </p>
-                    </div>
                   </div>
-                  <div className="flex items-start gap-2.5">
-                    <CheckCircle2 className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-medium text-foreground">Multi-account Gmail + Google Calendar sync</p>
-                      <p className="text-muted-foreground mt-0.5">
-                        Uses Google account picker (<code className="font-mono text-[10px]">select_account consent</code>) so any user can link work or personal Gmail and reply straight from Inbox.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {oauthStatus && (
-                  <div
-                    className={cn(
-                      "rounded-lg border p-3 text-xs space-y-2",
-                      oauthStatus.configured
-                        ? "border-success/30 bg-success/8"
-                        : "border-warning/35 bg-warning/8",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                        {oauthStatus.configured ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-success" />
-                        ) : (
-                          <AlertCircle className="h-3.5 w-3.5 text-warning" />
-                        )}
-                        {oauthStatus.configured
-                          ? "Google OAuth 2.0 ready for all users"
-                          : "Google OAuth setup required on Supabase Edge"}
-                      </span>
-                      {oauthStatus.redirectUri && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(oauthStatus.redirectUri);
-                            toast.success("Callback URI copied");
-                          }}
-                          className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline cursor-pointer"
-                        >
-                          <Copy className="h-3 w-3" />
-                          Copy Redirect URI
-                        </button>
-                      )}
-                    </div>
-                    {!oauthStatus.configured && (
-                      <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        Configure an External Google Cloud OAuth Client with redirect URI{" "}
-                        <code className="font-mono text-[10px] text-foreground">
-                          {oauthStatus.redirectUri}
-                        </code>{" "}
-                        and set secrets{" "}
-                        <code className="font-mono text-[10px] text-foreground">
-                          {oauthStatus.missingSecrets.join(", ")}
-                        </code>
-                        . See <code className="font-mono text-[10px]">docs/GOOGLE-OAUTH-SETUP.md</code>.
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {backendMode === "local_preview" && (
-                  <div className="rounded-lg border border-primary/30 bg-primary/5 p-3.5 space-y-2.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-primary">
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Localhost preview mode detected
-                    </div>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      Remote email inbox tables are pending migration approval. Connect a local preview mailbox below to test syncing, reading, replying, and email-to-task workflows on localhost immediately.
+                  <div>
+                    <p className="text-[13px] font-semibold text-foreground flex items-center gap-1.5">
+                      {busyAction === "gmail" && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />}
+                      Gmail / Workspace
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <Input
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="you@youthnic.shop"
-                        className="h-9 text-xs bg-background"
-                      />
-                      <Input
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="Display name (optional)"
-                        className="h-9 text-xs bg-background"
-                      />
-                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                      Sync Gmail, send replies, and link Google Calendar.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="connect-outlook-btn"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleConnectOutlook()}
+                  className="group text-left rounded-lg border border-border bg-card p-3.5 hover:border-primary/50 hover:bg-muted/30 transition-colors cursor-pointer space-y-2.5 disabled:opacity-60"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="h-9 w-9 rounded-lg bg-muted/70 border border-border/70 flex items-center justify-center shrink-0">
+                      <AiBrandIcon brand="microsoft" size={20} />
+                    </span>
+                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-5">
+                      {outlookStatus?.configured ? "1-click" : "OAuth / IMAP"}
+                    </Badge>
+                  </div>
+                  <div>
+                    <p className="text-[13px] font-semibold text-foreground flex items-center gap-1.5">
+                      {busyAction === "outlook" && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />}
+                      Outlook / Microsoft 365
+                    </p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                      Connect Outlook.com, Hotmail, or Office 365 work mail.
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              <div className="relative flex items-center">
+                <div className="flex-1 border-t border-border/70" />
+                <span className="px-2.5 text-[11px] text-muted-foreground">
+                  Or connect any email address
+                </span>
+                <div className="flex-1 border-t border-border/70" />
+              </div>
+
+              {/* Smart Email Auto-Discovery (Domain + Live DNS MX) */}
+              <form onSubmit={handleSmartDetectSubmit} className="space-y-2.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="quick-connect-email" className="text-xs font-medium">
+                    Work or personal email address
+                  </Label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="quick-connect-email"
+                      data-testid="quick-connect-email-input"
+                      type="email"
+                      value={quickEmail}
+                      onChange={(e) => setQuickEmail(e.target.value)}
+                      placeholder="you@company.com"
+                      className="h-9 text-xs flex-1"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      className="h-9 px-3.5 text-xs shrink-0 cursor-pointer"
+                      data-testid="quick-detect-email-btn"
+                      disabled={busyAction !== null}
+                    >
+                      {busyAction === "discover" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <>
+                          <span>Continue</span>
+                          <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                  {liveHint && (
+                    <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                      <Wand2 className="h-3 w-3 text-primary shrink-0" />
+                      <span>
+                        Detected <strong className="text-foreground">{liveHint.providerName}</strong>
+                        {liveHint.imapHost ? ` (${liveHint.imapHost})` : ""}
+                      </span>
+                    </p>
+                  )}
+                </div>
+
+                {/* Quick provider chips */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {QUICK_IMAP_CHIPS.map((chip) => {
+                    const preset = EMAIL_PROVIDER_PRESETS.find((p) => p.id === chip.id);
+                    if (!preset) return null;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => applyImapPreset(preset)}
+                        className="rounded-md border border-border/70 bg-muted/40 hover:bg-muted px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </form>
+
+              {/* Privacy guarantee strip */}
+              <div className="rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5 flex items-start gap-2.5 text-[11px] text-muted-foreground">
+                <ShieldCheck className="h-4 w-4 text-success shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-foreground">Private to you:</strong> Your emails are encrypted at rest and only visible to your account under Postgres RLS. Connect multiple work or personal mailboxes anytime.
+                </span>
+              </div>
+
+              {backendMode === "local_preview" && (
+                <div className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-foreground font-medium">
+                    <Sparkles className="h-3.5 w-3.5 text-primary" />
+                    Preview mode: test syncing instantly
+                  </span>
+                  <div className="flex items-center gap-1.5">
                     <Button
                       type="button"
                       size="sm"
-                      className="w-full h-9 text-xs"
-                      onClick={handlePreviewMailbox}
-                      disabled={submitting}
+                      variant="outline"
+                      className="h-7 text-[11px] cursor-pointer"
+                      disabled={busyAction !== null}
+                      onClick={() => void handlePreviewConnect("gmail_oauth")}
                     >
-                      {submitting ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1.5" />}
-                      Connect & sync preview mailbox
+                      Demo Gmail
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px] cursor-pointer"
+                      disabled={busyAction !== null}
+                      onClick={() => void handlePreviewConnect("outlook_oauth")}
+                    >
+                      Demo Outlook
                     </Button>
                   </div>
-                )}
+                </div>
+              )}
 
-                <DialogFooter className="pt-2 border-t gap-2 sm:justify-between">
-                  <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-                    Cancel
-                  </Button>
-                  <Button type="button" size="sm" onClick={handleGmailOAuth} disabled={submitting}>
-                    {submitting ? (
-                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                    ) : (
-                      <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
+              {/* Subtle collapsible admin OAuth callback details */}
+              <div className="border-t border-border/60 pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAdminDetails((v) => !v)}
+                  className="flex w-full items-center justify-between text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <span className="whitespace-nowrap">Workspace admin: OAuth callbacks</span>
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 transition-transform duration-150",
+                      showAdminDetails && "rotate-180",
                     )}
-                    Continue with Google OAuth
-                  </Button>
-                </DialogFooter>
+                  />
+                </button>
+                {showAdminDetails && (
+                  <div className="mt-2 rounded-md border border-border/70 bg-muted/25 p-2.5 space-y-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-foreground">
+                        <CheckCircle2
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            googleStatus?.configured ? "text-success" : "text-primary",
+                          )}
+                        />
+                        Google OAuth:{" "}
+                        {googleStatus?.configured
+                          ? "Server OAuth active (offline refresh)"
+                          : "1-click Google Popup active (add GOOGLE_OAUTH_CLIENT_ID + SECRET for offline refresh)"}
+                      </span>
+                      {googleStatus?.redirectUri && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(googleStatus.redirectUri);
+                            toast.success("Google callback URI copied");
+                          }}
+                          className="inline-flex items-center gap-1 text-primary hover:underline shrink-0 cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" />
+                          Copy URI
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-foreground">
+                        <CheckCircle2
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            outlookStatus?.configured ? "text-success" : "text-muted-foreground",
+                          )}
+                        />
+                        Microsoft 365 OAuth:{" "}
+                        {outlookStatus?.configured
+                          ? "Ready (Graph API)"
+                          : "Set MICROSOFT_OAUTH_CLIENT_ID + SECRET (or use IMAP)"}
+                      </span>
+                      {outlookStatus?.redirectUri && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(outlookStatus.redirectUri);
+                            toast.success("Microsoft callback URI copied");
+                          }}
+                          className="inline-flex items-center gap-1 text-primary hover:underline shrink-0 cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" />
+                          Copy URI
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
-            ) : (
-              <form onSubmit={handleSubmitImap} className="space-y-3.5">
-                <div>
-                  <h3 className="text-sm font-semibold text-foreground">{selectedPreset.name}</h3>
-                  <p className="text-xs text-muted-foreground mt-0.5">{selectedPreset.helpText}</p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="imap-email" className="text-xs">Email address</Label>
-                    <Input
-                      id="imap-email"
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@company.com"
-                      className="h-9 text-xs"
-                    />
+            </>
+          ) : (
+            <form onSubmit={handleSubmitImap} className="space-y-3.5">
+              {/* If MX detected Google Workspace or Microsoft 365, offer 1-click OAuth right at the top */}
+              {detected && (detected.recommendedAuth === "gmail_oauth" || detected.recommendedAuth === "outlook_oauth") && (
+                <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-foreground">
+                      {detected.providerName} detected for {email}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Recommended: connect in 1 click without needing an App Password.
+                    </p>
                   </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="imap-name" className="text-xs">Account label</Label>
-                    <Input
-                      id="imap-name"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Work Inbox"
-                      className="h-9 text-xs"
-                    />
-                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 text-xs shrink-0 cursor-pointer"
+                    disabled={busyAction !== null}
+                    onClick={() =>
+                      detected.recommendedAuth === "gmail_oauth"
+                        ? void handleConnectGmail(email)
+                        : void handleConnectOutlook(email)
+                    }
+                  >
+                    {detected.recommendedAuth === "gmail_oauth" ? (
+                      <>
+                        <AiBrandIcon brand="google" size={14} className="mr-1.5" />
+                        Connect with Google
+                      </>
+                    ) : (
+                      <>
+                        <AiBrandIcon brand="microsoft" size={14} className="mr-1.5" />
+                        Connect with Microsoft
+                      </>
+                    )}
+                  </Button>
                 </div>
+              )}
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="imap-pass" className="text-xs flex items-center gap-1.5">
-                    <Lock className="h-3 w-3 text-muted-foreground" />
-                    App password / IMAP password
+                  <Label htmlFor="imap-email" className="text-xs">
+                    Email address
                   </Label>
                   <Input
-                    id="imap-pass"
-                    type="password"
+                    id="imap-email"
+                    type="email"
                     required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="•••• •••• •••• ••••"
-                    className="h-9 text-xs font-mono"
-                    autoComplete="off"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className="h-9 text-xs"
                   />
                 </div>
-
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="col-span-2 space-y-1.5">
-                    <Label htmlFor="imap-host" className="text-xs flex items-center gap-1">
-                      <Server className="h-3 w-3 text-muted-foreground" />
-                      IMAP server
-                    </Label>
-                    <Input
-                      id="imap-host"
-                      required
-                      value={imapHost}
-                      onChange={(e) => setImapHost(e.target.value)}
-                      placeholder="imap.gmail.com"
-                      className="h-9 text-xs font-mono"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="imap-port" className="text-xs">TLS Port</Label>
-                    <Input
-                      id="imap-port"
-                      type="number"
-                      value={imapPort}
-                      onChange={(e) => setImapPort(e.target.value)}
-                      className="h-9 text-xs font-mono"
-                    />
-                  </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="imap-name" className="text-xs">
+                    Label (optional)
+                  </Label>
+                  <Input
+                    id="imap-name"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Work Inbox"
+                    className="h-9 text-xs"
+                  />
                 </div>
+              </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="col-span-2 space-y-1.5">
-                    <Label htmlFor="smtp-host" className="text-xs">SMTP server (optional)</Label>
-                    <Input
-                      id="smtp-host"
-                      value={smtpHost}
-                      onChange={(e) => setSmtpHost(e.target.value)}
-                      placeholder="smtp.gmail.com"
-                      className="h-9 text-xs font-mono"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="smtp-port" className="text-xs">Port</Label>
-                    <Input
-                      id="smtp-port"
-                      type="number"
-                      value={smtpPort}
-                      onChange={(e) => setSmtpPort(e.target.value)}
-                      className="h-9 text-xs font-mono"
-                    />
-                  </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="imap-pass" className="text-xs flex items-center gap-1.5">
+                    <Lock className="h-3 w-3 text-muted-foreground" />
+                    App password / mail password
+                  </Label>
+                  {currentAppPasswordUrl && (
+                    <a
+                      href={currentAppPasswordUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                    >
+                      Get App Password
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
                 </div>
+                <Input
+                  id="imap-pass"
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your app password"
+                  className="h-9 text-xs font-mono"
+                  autoComplete="off"
+                />
+                {activePreset?.helpText && (
+                  <p className="text-[11px] text-muted-foreground">{activePreset.helpText}</p>
+                )}
+              </div>
 
-                <div className="flex items-center justify-between rounded-md border bg-card px-3 py-2">
-                  <div>
-                    <p className="text-xs font-medium text-foreground">Verify TLS IMAP login before saving</p>
-                    <p className="text-[11px] text-muted-foreground">Credentials are encrypted with AES-GCM server-side.</p>
+              {/* Collapsible auto-filled IMAP & SMTP server details */}
+              <div className="rounded-lg border border-border/70 bg-muted/20 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowServerFields((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-muted/40 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground min-w-0 truncate">
+                    <Server className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="truncate">
+                      {imapHost
+                        ? `Server: ${imapHost}:${imapPort}${smtpHost ? ` · SMTP ${smtpHost}:${smtpPort}` : ""}`
+                        : "Configure IMAP & SMTP servers"}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 text-muted-foreground shrink-0 transition-transform duration-150",
+                      showServerFields && "rotate-180",
+                    )}
+                  />
+                </button>
+
+                {showServerFields && (
+                  <div className="p-3 pt-2 border-t border-border/60 space-y-2.5 bg-background/60">
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="col-span-2 space-y-1">
+                        <Label htmlFor="imap-host" className="text-[11px]">
+                          IMAP server (incoming)
+                        </Label>
+                        <Input
+                          id="imap-host"
+                          required
+                          value={imapHost}
+                          onChange={(e) => setImapHost(e.target.value)}
+                          placeholder="imap.zoho.in"
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="imap-port" className="text-[11px]">
+                          TLS Port
+                        </Label>
+                        <Input
+                          id="imap-port"
+                          type="number"
+                          value={imapPort}
+                          onChange={(e) => setImapPort(e.target.value)}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="col-span-2 space-y-1">
+                        <Label htmlFor="smtp-host" className="text-[11px]">
+                          SMTP server (replies & compose)
+                        </Label>
+                        <Input
+                          id="smtp-host"
+                          value={smtpHost}
+                          onChange={(e) => setSmtpHost(e.target.value)}
+                          placeholder="smtp.zoho.in"
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="smtp-port" className="text-[11px]">
+                          Port
+                        </Label>
+                        <Input
+                          id="smtp-port"
+                          type="number"
+                          value={smtpPort}
+                          onChange={(e) => setSmtpPort(e.target.value)}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <Switch checked={verifyConnection} onCheckedChange={setVerifyConnection} />
-                </div>
+                )}
+              </div>
 
-                <DialogFooter className="pt-2 border-t gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-                    Cancel
-                  </Button>
-                  <Button type="submit" size="sm" disabled={submitting}>
-                    {submitting && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
-                    Connect account
-                  </Button>
-                </DialogFooter>
-              </form>
-            )}
-          </div>
+              <div className="flex items-center justify-between rounded-md border bg-card px-3 py-2">
+                <div>
+                  <p className="text-xs font-medium text-foreground">Verify live TLS login before saving</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Confirms incoming IMAP works and starts syncing immediately.
+                  </p>
+                </div>
+                <Switch checked={verifyConnection} onCheckedChange={setVerifyConnection} />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs cursor-pointer"
+                  onClick={() => onOpenChange(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-8 text-xs cursor-pointer"
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === "imap" && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+                  Connect & Sync
+                </Button>
+              </div>
+            </form>
+          )}
         </div>
       </DialogContent>
     </Dialog>

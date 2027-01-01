@@ -6,6 +6,7 @@ import {
   refreshAccessToken,
   requireUser,
 } from "../_shared/google-oauth.ts";
+import { refreshMicrosoftAccessToken } from "../_shared/microsoft-oauth.ts";
 import {
   connectSafeImapTls,
   quoteImapString,
@@ -33,6 +34,21 @@ interface GmailMessageResponse {
   snippet?: string;
   internalDate?: string;
   payload?: GmailPart;
+}
+
+interface GraphMessage {
+  id: string;
+  conversationId?: string;
+  subject?: string;
+  bodyPreview?: string;
+  receivedDateTime?: string;
+  isRead?: boolean;
+  hasAttachments?: boolean;
+  flag?: { flagStatus?: string };
+  from?: { emailAddress?: { name?: string; address?: string } };
+  toRecipients?: Array<{ emailAddress?: { name?: string; address?: string } }>;
+  ccRecipients?: Array<{ emailAddress?: { name?: string; address?: string } }>;
+  body?: { contentType?: string; content?: string };
 }
 
 function decodeBase64Url(input: string): string {
@@ -102,7 +118,7 @@ async function syncGmailAccount(
 
   if (!accessToken || expiresAt < Date.now() + 60_000) {
     if (!refreshToken) {
-      throw new Error("Gmail token expired. Reconnect Google from Integrations.");
+      throw new Error("Gmail session expired. Click Connect Gmail to refresh access in 1 click.");
     }
     const refreshed = await refreshAccessToken(refreshToken);
     accessToken = refreshed.access_token;
@@ -126,7 +142,6 @@ async function syncGmailAccount(
   let usedHistorySync = false;
   let historyIncomplete = false;
 
-  // Incremental sync via Gmail History API (modeled on Huly's SyncManager.partSync)
   if (previousCursor) {
     let pageToken: string | null = null;
     for (let page = 0; page < 5; page++) {
@@ -155,8 +170,6 @@ async function syncGmailAccount(
             continue;
           }
           const newUnique = addedIds.filter((id) => !messageIds.has(id));
-          // Stop cleanly before overflowing maxMessages so we advance cursor strictly to complete
-          // history records (unless the very first record alone exceeds maxMessages).
           if (messageIds.size > 0 && messageIds.size + newUnique.length > maxMessages) {
             historyIncomplete = true;
             batchFilled = true;
@@ -185,7 +198,6 @@ async function syncGmailAccount(
     if (pageToken) historyIncomplete = true;
   }
 
-  // Initial / fallback paginated sync (modeled on Huly's SyncManager.fullSync)
   if (!usedHistorySync) {
     const listUrl = new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages");
     listUrl.searchParams.set("maxResults", String(Math.min(maxMessages, 40)));
@@ -258,11 +270,14 @@ async function syncGmailAccount(
     });
   }
 
+  let upserted: Array<Record<string, unknown>> = [];
   if (rows.length > 0) {
-    const { error: upsertErr } = await admin
+    const { data, error: upsertErr } = await admin
       .from("inbox_emails")
-      .upsert(rows, { onConflict: "account_id,provider_message_id" });
+      .upsert(rows, { onConflict: "account_id,provider_message_id" })
+      .select("id, account_id, folder, subject, sender_name, sender_email, snippet, body_text, linked_task_id");
     if (upsertErr) throw upsertErr;
+    upserted = (data || []) as Array<Record<string, unknown>>;
   }
 
   const { count } = await admin
@@ -270,11 +285,6 @@ async function syncGmailAccount(
     .select("id", { count: "exact", head: true })
     .eq("account_id", account.id);
 
-  // Advance incremental history cursor safely:
-  // - On any message fetch failure, preserve previousCursor so failed messages retry.
-  // - When truncated at maxMessages (historyIncomplete), advance to the highest historyId
-  //   whose full record was processed in this batch so the next sync continues forward instead
-  //   of stalling forever on previousCursor.
   let nextCursor = candidateHistoryId;
   if (hadFetchFailure && previousCursor) {
     nextCursor = previousCursor;
@@ -296,7 +306,147 @@ async function syncGmailAccount(
     })
     .eq("id", account.id);
 
-  return { synced: rows.length, mode: usedHistorySync ? "incremental" : "full" };
+  return { synced: rows.length, mode: usedHistorySync ? "incremental" : "full", emails: upserted };
+}
+
+async function syncOutlookAccount(
+  admin: ReturnType<typeof import("../_shared/google-oauth.ts").adminClient>,
+  account: Record<string, unknown>,
+  maxMessages: number,
+) {
+  let accessToken = await decryptToken(account.access_token_ciphertext as string | null);
+  const refreshToken = await decryptToken(account.refresh_token_ciphertext as string | null);
+  const expiresAt = account.expires_at ? new Date(String(account.expires_at)).getTime() : 0;
+
+  if (!accessToken || expiresAt < Date.now() + 60_000) {
+    if (!refreshToken) {
+      throw new Error("Outlook session expired. Reconnect Microsoft 365 from Integrations.");
+    }
+    const refreshed = await refreshMicrosoftAccessToken(refreshToken);
+    accessToken = refreshed.access_token;
+    await admin
+      .from("user_email_accounts")
+      .update({
+        access_token_ciphertext: await encryptToken(refreshed.access_token),
+        ...(refreshed.refresh_token
+          ? { refresh_token_ciphertext: await encryptToken(refreshed.refresh_token) }
+          : {}),
+        expires_at: refreshed.expires_in
+          ? new Date(Date.now() + refreshed.expires_in * 1000).toISOString()
+          : null,
+        scope: refreshed.scope ?? account.scope,
+      })
+      .eq("id", account.id);
+  }
+
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    Prefer: 'outlook.body-content-type="html"',
+  };
+
+  const previousDelta = (account.sync_cursor as string | null) || null;
+  const isDelta = Boolean(previousDelta && previousDelta.startsWith("https://graph.microsoft.com/"));
+  const url = isDelta
+    ? previousDelta!
+    : `https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$top=${Math.min(maxMessages, 40)}&$select=id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,flag,from,toRecipients,ccRecipients,body`;
+
+  let res = await fetch(url, { headers });
+  let usedDelta = isDelta;
+  if (!res.ok && isDelta && (res.status === 410 || res.status === 404)) {
+    usedDelta = false;
+    res = await fetch(
+      `https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$top=${Math.min(maxMessages, 40)}&$select=id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,flag,from,toRecipients,ccRecipients,body`,
+      { headers },
+    );
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body?.error?.message || "Failed to sync Outlook / Microsoft 365 messages");
+  }
+
+  const items = (Array.isArray(body.value) ? body.value : []) as GraphMessage[];
+  const rows: Record<string, unknown>[] = [];
+  for (const m of items.slice(0, maxMessages)) {
+    if (!m.id || (m as Record<string, unknown>)["@removed"]) continue;
+    const fromAddr = m.from?.emailAddress?.address?.trim().toLowerCase() || "unknown@unknown";
+    const fromName = m.from?.emailAddress?.name?.trim() || null;
+    const toList = (m.toRecipients || [])
+      .map((r) => ({
+        name: r.emailAddress?.name?.trim() || null,
+        email: r.emailAddress?.address?.trim().toLowerCase() || "",
+      }))
+      .filter((r) => r.email);
+    const ccList = (m.ccRecipients || [])
+      .map((r) => ({
+        name: r.emailAddress?.name?.trim() || null,
+        email: r.emailAddress?.address?.trim().toLowerCase() || "",
+      }))
+      .filter((r) => r.email);
+    const isHtml = (m.body?.contentType || "").toLowerCase() === "html";
+    const rawContent = m.body?.content || "";
+    const plainFallback = isHtml
+      ? rawContent.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+      : rawContent;
+
+    rows.push({
+      user_id: account.user_id,
+      organization_id: account.organization_id ?? null,
+      account_id: account.id,
+      provider_message_id: m.id,
+      thread_id: m.conversationId || m.id,
+      folder: "inbox",
+      subject: m.subject || "(No subject)",
+      sender_name: fromName,
+      sender_email: fromAddr,
+      to_addresses: toList,
+      cc_addresses: ccList,
+      snippet: m.bodyPreview || plainFallback.slice(0, 220) || null,
+      body_text: plainFallback || null,
+      body_html: isHtml ? rawContent : null,
+      labels: ["INBOX", ...(m.isRead ? [] : ["UNREAD"])],
+      has_attachments: Boolean(m.hasAttachments),
+      attachments: [],
+      is_read: Boolean(m.isRead),
+      is_starred: m.flag?.flagStatus === "flagged",
+      is_archived: false,
+      received_at: m.receivedDateTime || new Date().toISOString(),
+    });
+  }
+
+  let upserted: Array<Record<string, unknown>> = [];
+  if (rows.length > 0) {
+    const { data, error: upsertErr } = await admin
+      .from("inbox_emails")
+      .upsert(rows, { onConflict: "account_id,provider_message_id" })
+      .select("id, account_id, folder, subject, sender_name, sender_email, snippet, body_text, linked_task_id");
+    if (upsertErr) throw upsertErr;
+    upserted = (data || []) as Array<Record<string, unknown>>;
+  }
+
+  const nextCursor =
+    typeof body["@odata.deltaLink"] === "string"
+      ? body["@odata.deltaLink"]
+      : typeof body["@odata.nextLink"] === "string"
+        ? body["@odata.nextLink"]
+        : previousDelta;
+
+  const { count } = await admin
+    .from("inbox_emails")
+    .select("id", { count: "exact", head: true })
+    .eq("account_id", account.id);
+
+  await admin
+    .from("user_email_accounts")
+    .update({
+      status: "connected",
+      sync_cursor: nextCursor,
+      last_synced_at: new Date().toISOString(),
+      last_error: null,
+      synced_count: count ?? rows.length,
+    })
+    .eq("id", account.id);
+
+  return { synced: rows.length, mode: usedDelta ? "incremental" : "full", emails: upserted };
 }
 
 async function syncImapAccount(
@@ -348,7 +498,6 @@ async function syncImapAccount(
   };
 
   try {
-    // Drain initial server greeting with bounded timeout
     const greetBuf = new Uint8Array(4096);
     await withTimeout(conn.read(greetBuf), 8_000, "Timed out waiting for IMAP greeting");
 
@@ -368,8 +517,6 @@ async function syncImapAccount(
       .filter((n) => Number.isFinite(n) && n > lastUid)
       .sort((a, b) => a - b);
 
-    // Advance contiguously from the oldest unread-since-cursor UID so subsequent `UID ${lastUid + 1}:*`
-    // syncs never permanently jump over earlier messages.
     const batchSize = Math.min(maxMessages, 25);
     const targetUids = allUids.slice(0, batchSize);
     const rows: Record<string, unknown>[] = [];
@@ -426,11 +573,14 @@ async function syncImapAccount(
 
     await sendCommand("LOGOUT").catch(() => {});
 
+    let upserted: Array<Record<string, unknown>> = [];
     if (rows.length > 0) {
-      const { error: upsertErr } = await admin
+      const { data, error: upsertErr } = await admin
         .from("inbox_emails")
-        .upsert(rows, { onConflict: "account_id,provider_message_id" });
+        .upsert(rows, { onConflict: "account_id,provider_message_id" })
+        .select("id, account_id, folder, subject, sender_name, sender_email, snippet, body_text, linked_task_id");
       if (upsertErr) throw upsertErr;
+      upserted = (data || []) as Array<Record<string, unknown>>;
     }
 
     const { count } = await admin
@@ -449,7 +599,7 @@ async function syncImapAccount(
       })
       .eq("id", account.id);
 
-    return { synced: rows.length, mode: lastUid > 0 ? "incremental" : "full" };
+    return { synced: rows.length, mode: lastUid > 0 ? "incremental" : "full", emails: upserted };
   } finally {
     try {
       conn.close();
@@ -457,6 +607,98 @@ async function syncImapAccount(
       /* ignore close errors */
     }
   }
+}
+
+async function applyEmailAutomationRules(
+  admin: ReturnType<typeof import("../_shared/google-oauth.ts").adminClient>,
+  userId: string,
+  organizationId: string | null,
+  emails: Array<Record<string, unknown>>,
+): Promise<number> {
+  if (emails.length === 0) return 0;
+
+  const { data: rules, error: rulesErr } = await admin
+    .from("email_automation_rules")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("enabled", true);
+  if (rulesErr || !rules?.length) return 0;
+
+  const { data: profile } = await admin
+    .from("profiles")
+    .select("department_id, organization_id")
+    .eq("id", userId)
+    .maybeSingle();
+
+  let tasksCreated = 0;
+  for (const email of emails) {
+    if (email.folder !== "inbox" || email.linked_task_id) continue;
+    const sender = `${String(email.sender_name || "")} ${String(email.sender_email || "")}`.toLowerCase();
+    const subject = String(email.subject || "").toLowerCase();
+
+    const matchedRule = rules.find((rule) => {
+      if (rule.account_id && rule.account_id !== email.account_id) return false;
+      const fromNeedle = String(rule.match_from || "").trim().toLowerCase();
+      const subjNeedle = String(rule.match_subject || "").trim().toLowerCase();
+      if (!fromNeedle && !subjNeedle) return false;
+      if (fromNeedle && !sender.includes(fromNeedle)) return false;
+      if (subjNeedle && !subject.includes(subjNeedle)) return false;
+      return true;
+    });
+
+    if (!matchedRule) continue;
+
+    const title = String(email.subject || "Email follow-up").slice(0, 180);
+    const bodyExcerpt = String(email.body_text || email.snippet || "").slice(0, 1200);
+    const description = [
+      `Auto-created from email rule "${matchedRule.name}"`,
+      `From: ${email.sender_name ? `${email.sender_name} <${email.sender_email}>` : email.sender_email}`,
+      "",
+      bodyExcerpt,
+    ].join("\n");
+
+    const { data: task, error: taskErr } = await admin
+      .from("tasks")
+      .insert({
+        title,
+        description,
+        status: "todo",
+        priority: matchedRule.default_priority || "medium",
+        project_id: matchedRule.project_id ?? null,
+        department_id: profile?.department_id ?? null,
+        organization_id: profile?.organization_id ?? organizationId ?? null,
+        created_by: userId,
+      })
+      .select("id")
+      .maybeSingle();
+
+    if (taskErr || !task?.id) continue;
+
+    if (matchedRule.auto_assign_self !== false) {
+      await admin
+        .from("task_assignees")
+        .insert({ task_id: task.id, user_id: userId })
+        .then(() => {}, () => {});
+    }
+
+    await admin
+      .from("inbox_emails")
+      .update({ linked_task_id: task.id })
+      .eq("id", email.id);
+
+    await admin
+      .from("email_automation_rules")
+      .update({
+        triggered_count: Number(matchedRule.triggered_count || 0) + 1,
+        last_triggered_at: new Date().toISOString(),
+      })
+      .eq("id", matchedRule.id);
+
+    matchedRule.triggered_count = Number(matchedRule.triggered_count || 0) + 1;
+    tasksCreated += 1;
+  }
+
+  return tasksCreated;
 }
 
 Deno.serve(async (req) => {
@@ -479,19 +721,29 @@ Deno.serve(async (req) => {
     const { data: accounts, error } = await query;
     if (error) throw error;
     if (!accounts?.length) {
-      return json({ synced: 0, accounts: [] });
+      return json({ synced: 0, tasksCreated: 0, accounts: [] });
     }
 
     const results: Array<{ accountId: string; email: string; synced: number; mode?: string; error?: string }> = [];
     let totalSynced = 0;
+    let totalTasksCreated = 0;
 
     for (const account of accounts) {
       try {
         await admin.from("user_email_accounts").update({ status: "syncing" }).eq("id", account.id);
-        const r = account.provider === "gmail_oauth"
-          ? await syncGmailAccount(admin, account, maxMessages)
-          : await syncImapAccount(admin, account, maxMessages);
+        const r =
+          account.provider === "gmail_oauth"
+            ? await syncGmailAccount(admin, account, maxMessages)
+            : account.provider === "outlook_oauth"
+              ? await syncOutlookAccount(admin, account, maxMessages)
+              : await syncImapAccount(admin, account, maxMessages);
         totalSynced += r.synced;
+        totalTasksCreated += await applyEmailAutomationRules(
+          admin,
+          user.id,
+          (account.organization_id as string | null) ?? null,
+          r.emails,
+        ).catch(() => 0);
         results.push({ accountId: account.id, email: account.email_address, synced: r.synced, mode: r.mode });
       } catch (accErr) {
         const msg = accErr instanceof Error ? accErr.message : "Sync failed";
@@ -503,7 +755,7 @@ Deno.serve(async (req) => {
       }
     }
 
-    return json({ synced: totalSynced, accounts: results });
+    return json({ synced: totalSynced, tasksCreated: totalTasksCreated, accounts: results });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to sync email";
     const status = message.includes("auth") || message.includes("authenticated") ? 401 : 500;

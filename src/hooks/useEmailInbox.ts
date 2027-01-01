@@ -3,35 +3,47 @@ import { supabase } from "@/integrations/supabase/client";
 import { uniqueRealtimeChannelName } from "@/lib/realtimeChannel";
 import { useAuth } from "@/contexts/AuthContext";
 import {
+  type ComposeEmailInput,
   type ConnectImapInput,
+  type CreateEmailRuleInput,
   type EmailAccount,
+  type EmailAutomationRule,
   type EmailBackendMode,
+  type EmailProvider,
   type InboxEmail,
+  composeAndSendEmail,
   connectImapAccount,
+  createEmailAutomationRule,
   createLocalPreviewGmailAccount,
+  deleteEmailAutomationRule,
   disconnectEmailAccount,
   listEmailAccounts,
+  listEmailAutomationRules,
   listInboxEmails,
   markAllInboxEmailsRead,
   sendEmailReply,
   startGmailAccountOAuth,
+  startOutlookAccountOAuth,
   syncEmailAccounts,
   toggleEmailAccountSync,
+  toggleEmailAutomationRule,
   updateInboxEmailFlags,
 } from "@/lib/emailIntegration";
 
 export interface UseEmailInboxResult {
   accounts: EmailAccount[];
   emails: InboxEmail[];
+  rules: EmailAutomationRule[];
   backendMode: EmailBackendMode;
   loading: boolean;
   syncing: boolean;
   unreadEmailCount: number;
   refresh: () => Promise<void>;
-  connectGmailOAuth: (redirectTo?: string) => Promise<void>;
+  connectGmailOAuth: (redirectTo?: string, loginHint?: string) => Promise<{ mode: "redirect" | "popup"; account?: EmailAccount }>;
+  connectOutlookOAuth: (redirectTo?: string, loginHint?: string) => Promise<void>;
   connectImap: (input: ConnectImapInput) => Promise<EmailAccount>;
-  connectPreviewMailbox: (emailAddress: string, displayName?: string) => Promise<EmailAccount>;
-  syncNow: (accountId?: string | null) => Promise<{ synced: number }>;
+  connectPreviewMailbox: (emailAddress: string, displayName?: string, provider?: EmailProvider) => Promise<EmailAccount>;
+  syncNow: (accountId?: string | null) => Promise<{ synced: number; tasksCreated?: number }>;
   disconnect: (accountId: string) => Promise<void>;
   toggleSync: (accountId: string, syncEnabled: boolean) => Promise<void>;
   markEmailRead: (emailId: string, isRead: boolean) => Promise<void>;
@@ -40,15 +52,20 @@ export interface UseEmailInboxResult {
   linkEmailToTask: (emailId: string, taskId: string | null) => Promise<void>;
   markAllRead: (emailIds?: string[]) => Promise<void>;
   replyToEmail: (email: InboxEmail, body: string) => Promise<InboxEmail | null>;
+  composeEmail: (input: ComposeEmailInput) => Promise<InboxEmail | null>;
+  createRule: (input: CreateEmailRuleInput) => Promise<EmailAutomationRule>;
+  toggleRule: (ruleId: string, enabled: boolean) => Promise<void>;
+  deleteRule: (ruleId: string) => Promise<void>;
 }
 
 export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: string }): UseEmailInboxResult {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const enabled = options?.enabled ?? true;
   const effectiveUserId = options?.userIdOverride ?? user?.id;
 
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
   const [emails, setEmails] = useState<InboxEmail[]>([]);
+  const [rules, setRules] = useState<EmailAutomationRule[]>([]);
   const [backendMode, setBackendMode] = useState<EmailBackendMode>("supabase");
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -57,6 +74,7 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
     if (!enabled || !effectiveUserId) {
       setAccounts([]);
       setEmails([]);
+      setRules([]);
       setLoading(false);
       return;
     }
@@ -66,13 +84,15 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
         listEmailAccounts(),
         listInboxEmails({ limit: 150 }),
       ]);
-      setAccounts(accRes.accounts);
-      setEmails(emailRes.emails);
-      setBackendMode(
+      const mode: EmailBackendMode =
         accRes.backendMode === "local_preview" || emailRes.backendMode === "local_preview"
           ? "local_preview"
-          : "supabase",
-      );
+          : "supabase";
+      setAccounts(accRes.accounts);
+      setEmails(emailRes.emails);
+      setBackendMode(mode);
+      const nextRules = await listEmailAutomationRules(mode).catch(() => []);
+      setRules(nextRules);
     } catch {
       // Non-fatal: keep existing state
     } finally {
@@ -107,34 +127,6 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
     [emails],
   );
 
-  const connectGmailOAuth = useCallback(async (redirectTo?: string) => {
-    await startGmailAccountOAuth(redirectTo);
-  }, []);
-
-  const connectImap = useCallback(
-    async (input: ConnectImapInput) => {
-      const res = await connectImapAccount(input, effectiveUserId || "local-preview-user");
-      setBackendMode(res.backendMode);
-      await refresh();
-      return res.account;
-    },
-    [effectiveUserId, refresh],
-  );
-
-  const connectPreviewMailbox = useCallback(
-    async (emailAddress: string, displayName?: string) => {
-      const { account } = createLocalPreviewGmailAccount(
-        emailAddress,
-        effectiveUserId || "local-preview-user",
-        displayName,
-      );
-      setBackendMode("local_preview");
-      await refresh();
-      return account;
-    },
-    [effectiveUserId, refresh],
-  );
-
   const syncNow = useCallback(
     async (accountId?: string | null) => {
       setSyncing(true);
@@ -142,10 +134,52 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
         const res = await syncEmailAccounts(accountId, effectiveUserId || "local-preview-user");
         setBackendMode(res.backendMode);
         await refresh();
-        return { synced: res.synced };
+        return { synced: res.synced, tasksCreated: res.tasksCreated };
       } finally {
         setSyncing(false);
       }
+    },
+    [effectiveUserId, refresh],
+  );
+
+  const connectGmailOAuth = useCallback(
+    async (redirectTo?: string, loginHint?: string) => {
+      const res = await startGmailAccountOAuth(redirectTo, loginHint);
+      if (res.mode === "popup" && res.account) {
+        await refresh();
+        void syncNow(res.account.id).catch(() => {});
+      }
+      return res;
+    },
+    [refresh, syncNow],
+  );
+
+  const connectOutlookOAuth = useCallback(async (redirectTo?: string, loginHint?: string) => {
+    await startOutlookAccountOAuth(redirectTo, loginHint);
+  }, []);
+
+  const connectImap = useCallback(
+    async (input: ConnectImapInput) => {
+      const res = await connectImapAccount(input, effectiveUserId || "local-preview-user");
+      setBackendMode(res.backendMode);
+      await refresh();
+      void syncNow(res.account.id).catch(() => {});
+      return res.account;
+    },
+    [effectiveUserId, refresh, syncNow],
+  );
+
+  const connectPreviewMailbox = useCallback(
+    async (emailAddress: string, displayName?: string, provider: EmailProvider = "gmail_oauth") => {
+      const { account } = createLocalPreviewGmailAccount(
+        emailAddress,
+        effectiveUserId || "local-preview-user",
+        displayName,
+        provider,
+      );
+      setBackendMode("local_preview");
+      await refresh();
+      return account;
     },
     [effectiveUserId, refresh],
   );
@@ -306,15 +340,73 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
     [backendMode],
   );
 
+  const composeEmail = useCallback(
+    async (input: ComposeEmailInput) => {
+      const sent = await composeAndSendEmail(
+        input,
+        backendMode,
+        effectiveUserId || "local-preview-user",
+      );
+      if (sent) {
+        setEmails((prev) => [sent, ...prev.filter((e) => e.id !== sent.id)]);
+      }
+      return sent;
+    },
+    [backendMode, effectiveUserId],
+  );
+
+  const createRule = useCallback(
+    async (input: CreateEmailRuleInput) => {
+      const created = await createEmailAutomationRule(
+        input,
+        backendMode,
+        effectiveUserId || "local-preview-user",
+        profile?.organization_id ?? null,
+      );
+      setRules((prev) => [created, ...prev]);
+      return created;
+    },
+    [backendMode, effectiveUserId, profile?.organization_id],
+  );
+
+  const toggleRule = useCallback(
+    async (ruleId: string, enabledVal: boolean) => {
+      setRules((prev) => prev.map((r) => (r.id === ruleId ? { ...r, enabled: enabledVal } : r)));
+      try {
+        await toggleEmailAutomationRule(ruleId, enabledVal, backendMode);
+      } catch (err) {
+        setRules((prev) => prev.map((r) => (r.id === ruleId ? { ...r, enabled: !enabledVal } : r)));
+        throw err;
+      }
+    },
+    [backendMode],
+  );
+
+  const deleteRule = useCallback(
+    async (ruleId: string) => {
+      const prev = rules;
+      setRules((list) => list.filter((r) => r.id !== ruleId));
+      try {
+        await deleteEmailAutomationRule(ruleId, backendMode);
+      } catch (err) {
+        setRules(prev);
+        throw err;
+      }
+    },
+    [backendMode, rules],
+  );
+
   return {
     accounts,
     emails,
+    rules,
     backendMode,
     loading,
     syncing,
     unreadEmailCount,
     refresh,
     connectGmailOAuth,
+    connectOutlookOAuth,
     connectImap,
     connectPreviewMailbox,
     syncNow,
@@ -326,5 +418,9 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
     linkEmailToTask,
     markAllRead,
     replyToEmail,
+    composeEmail,
+    createRule,
+    toggleRule,
+    deleteRule,
   };
 }

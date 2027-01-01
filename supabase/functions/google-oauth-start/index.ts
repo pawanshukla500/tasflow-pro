@@ -1,11 +1,16 @@
-import { corsHeaders, json, requireUser, requiredEnv, scopesForMode } from "../_shared/google-oauth.ts";
+import {
+  corsHeaders,
+  googleRedirectUri,
+  json,
+  requireUser,
+  requiredEnv,
+  scopesForMode,
+} from "../_shared/google-oauth.ts";
 import { normalizeAppRedirect } from "../_shared/safe-redirect.ts";
 
 const REQUIRED_SECRETS = [
   "GOOGLE_OAUTH_CLIENT_ID",
   "GOOGLE_OAUTH_CLIENT_SECRET",
-  "GOOGLE_OAUTH_REDIRECT_URI",
-  "GOOGLE_TOKEN_ENCRYPTION_KEY",
 ] as const;
 
 Deno.serve(async (req) => {
@@ -70,7 +75,7 @@ Deno.serve(async (req) => {
 
     const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     authUrl.searchParams.set("client_id", requiredEnv("GOOGLE_OAUTH_CLIENT_ID"));
-    authUrl.searchParams.set("redirect_uri", requiredEnv("GOOGLE_OAUTH_REDIRECT_URI"));
+    authUrl.searchParams.set("redirect_uri", googleRedirectUri());
     authUrl.searchParams.set("response_type", "code");
     authUrl.searchParams.set("scope", scopes.join(" "));
     authUrl.searchParams.set("access_type", "offline");

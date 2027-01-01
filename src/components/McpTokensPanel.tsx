@@ -487,7 +487,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
 
             <ol className="text-xs text-muted-foreground list-decimal pl-4 space-y-1.5">
               {activeOAuthMeta.steps.map((step, i) => (
-                <li key={i}>{resolveMcpCopy(step, oauthEndpoints.issuer)}</li>
+                <li key={i}>{resolveMcpCopy(step, endpoints.issuer)}</li>
               ))}
             </ol>
 
@@ -645,7 +645,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
 
             <ol className="text-xs text-muted-foreground list-decimal pl-4 space-y-1">
               {activeBotMeta.steps.map((step, idx) => (
-                <li key={idx}>{resolveMcpCopy(step, oauthEndpoints.issuer)}</li>
+                <li key={idx}>{resolveMcpCopy(step, endpoints.issuer)}</li>
               ))}
             </ol>
 

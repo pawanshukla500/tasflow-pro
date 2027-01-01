@@ -63,26 +63,37 @@ export default function IntegrationsPage() {
   useEffect(() => {
     const googleStatus = searchParams.get("google");
     const gmailStatus = searchParams.get("gmail");
+    const outlookStatus = searchParams.get("outlook");
     const reason = searchParams.get("reason");
-    if (googleStatus === "connected" || gmailStatus === "connected") {
+    if (googleStatus === "connected" || gmailStatus === "connected" || outlookStatus === "connected") {
       toast.success(
-        gmailStatus === "connected"
-          ? "Gmail & Google Workspace connected. Syncing inbox…"
-          : "Google Calendar connected",
+        outlookStatus === "connected"
+          ? "Outlook / Microsoft 365 connected. Syncing inbox…"
+          : gmailStatus === "connected"
+            ? "Gmail & Google Workspace connected. Syncing inbox…"
+            : "Google Calendar connected",
       );
       const next = new URLSearchParams(searchParams);
       next.set("section", "email");
       next.delete("google");
       next.delete("gmail");
+      next.delete("outlook");
       next.delete("reason");
       setSearchParams(next, { replace: true });
-      void refreshGoogleConnection();
+      if (googleStatus === "connected" || gmailStatus === "connected") {
+        void refreshGoogleConnection();
+      }
       void emailInbox.syncNow().catch(() => {});
-    } else if (googleStatus === "error") {
-      toast.error(reason ? `Google connection failed: ${reason}` : "Google connection failed");
+    } else if (googleStatus === "error" || outlookStatus === "error") {
+      toast.error(
+        reason
+          ? `${outlookStatus === "error" ? "Outlook" : "Google"} connection failed: ${reason}`
+          : "Email connection failed",
+      );
       const next = new URLSearchParams(searchParams);
       next.set("section", "email");
       next.delete("google");
+      next.delete("outlook");
       next.delete("reason");
       setSearchParams(next, { replace: true });
     }
