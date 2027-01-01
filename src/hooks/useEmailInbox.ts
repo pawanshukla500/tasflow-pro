@@ -11,6 +11,8 @@ import {
   type EmailBackendMode,
   type EmailProvider,
   type InboxEmail,
+  type ReplyEmailOptions,
+  type StartGmailConnectOptions,
   composeAndSendEmail,
   connectImapAccount,
   createEmailAutomationRule,
@@ -29,21 +31,38 @@ import {
   toggleEmailAutomationRule,
   updateInboxEmailFlags,
 } from "@/lib/emailIntegration";
+import { getGoogleOAuthStatus } from "@/lib/googleIntegration";
+import { prewarmGmailPopupAuth } from "@/integrations/firebase/auth";
+
+export interface SyncAccountResult {
+  accountId: string;
+  email: string;
+  synced: number;
+  error?: string;
+  errorCode?: string;
+}
 
 export interface UseEmailInboxResult {
   accounts: EmailAccount[];
   emails: InboxEmail[];
   rules: EmailAutomationRule[];
   backendMode: EmailBackendMode;
+  googleOAuthConfigured: boolean | null;
   loading: boolean;
   syncing: boolean;
   unreadEmailCount: number;
   refresh: () => Promise<void>;
-  connectGmailOAuth: (redirectTo?: string, loginHint?: string) => Promise<{ mode: "redirect" | "popup"; account?: EmailAccount }>;
+  connectGmailOAuth: (
+    redirectTo?: string,
+    loginHint?: string,
+    options?: StartGmailConnectOptions,
+  ) => Promise<{ mode: "redirect" | "popup"; account?: EmailAccount }>;
   connectOutlookOAuth: (redirectTo?: string, loginHint?: string) => Promise<void>;
   connectImap: (input: ConnectImapInput) => Promise<EmailAccount>;
   connectPreviewMailbox: (emailAddress: string, displayName?: string, provider?: EmailProvider) => Promise<EmailAccount>;
-  syncNow: (accountId?: string | null) => Promise<{ synced: number; tasksCreated?: number }>;
+  syncNow: (
+    accountId?: string | null,
+  ) => Promise<{ synced: number; tasksCreated?: number; accounts: SyncAccountResult[] }>;
   disconnect: (accountId: string) => Promise<void>;
   toggleSync: (accountId: string, syncEnabled: boolean) => Promise<void>;
   markEmailRead: (emailId: string, isRead: boolean) => Promise<void>;
@@ -51,7 +70,7 @@ export interface UseEmailInboxResult {
   archiveEmail: (emailId: string, isArchived: boolean) => Promise<void>;
   linkEmailToTask: (emailId: string, taskId: string | null) => Promise<void>;
   markAllRead: (emailIds?: string[]) => Promise<void>;
-  replyToEmail: (email: InboxEmail, body: string) => Promise<InboxEmail | null>;
+  replyToEmail: (email: InboxEmail, body: string, options?: ReplyEmailOptions) => Promise<InboxEmail | null>;
   composeEmail: (input: ComposeEmailInput) => Promise<InboxEmail | null>;
   createRule: (input: CreateEmailRuleInput) => Promise<EmailAutomationRule>;
   toggleRule: (ruleId: string, enabled: boolean) => Promise<void>;
@@ -67,8 +86,29 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
   const [emails, setEmails] = useState<InboxEmail[]>([]);
   const [rules, setRules] = useState<EmailAutomationRule[]>([]);
   const [backendMode, setBackendMode] = useState<EmailBackendMode>("supabase");
+  const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+
+  // Preload Google OAuth readiness & prewarm the isolated Gmail popup Auth instance so
+  // clicking "Connect Gmail" anywhere in the app fires synchronously with zero popup blocking.
+  useEffect(() => {
+    if (!enabled || !effectiveUserId) return;
+    let active = true;
+    prewarmGmailPopupAuth();
+    void getGoogleOAuthStatus()
+      .then((status) => {
+        if (!active) return;
+        setGoogleOAuthConfigured(status.configured);
+      })
+      .catch(() => {
+        if (!active) return;
+        setGoogleOAuthConfigured(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [enabled, effectiveUserId]);
 
   const refresh = useCallback(async () => {
     if (!enabled || !effectiveUserId) {
@@ -134,7 +174,7 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
         const res = await syncEmailAccounts(accountId, effectiveUserId || "local-preview-user");
         setBackendMode(res.backendMode);
         await refresh();
-        return { synced: res.synced, tasksCreated: res.tasksCreated };
+        return { synced: res.synced, tasksCreated: res.tasksCreated, accounts: res.accounts };
       } finally {
         setSyncing(false);
       }
@@ -143,15 +183,22 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
   );
 
   const connectGmailOAuth = useCallback(
-    async (redirectTo?: string, loginHint?: string) => {
-      const res = await startGmailAccountOAuth(redirectTo, loginHint);
+    async (redirectTo?: string, loginHint?: string, options?: StartGmailConnectOptions) => {
+      const oauthConfigured =
+        typeof options?.oauthConfigured === "boolean"
+          ? options.oauthConfigured
+          : googleOAuthConfigured ?? undefined;
+      const res = await startGmailAccountOAuth(redirectTo, loginHint, {
+        ...options,
+        oauthConfigured,
+      });
       if (res.mode === "popup" && res.account) {
         await refresh();
         void syncNow(res.account.id).catch(() => {});
       }
       return res;
     },
-    [refresh, syncNow],
+    [googleOAuthConfigured, refresh, syncNow],
   );
 
   const connectOutlookOAuth = useCallback(async (redirectTo?: string, loginHint?: string) => {
@@ -330,8 +377,8 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
   );
 
   const replyToEmail = useCallback(
-    async (email: InboxEmail, body: string) => {
-      const sent = await sendEmailReply(email, body, backendMode);
+    async (email: InboxEmail, body: string, options?: ReplyEmailOptions) => {
+      const sent = await sendEmailReply(email, body, backendMode, options);
       if (sent) {
         setEmails((prev) => [sent, ...prev.filter((e) => e.id !== sent.id)]);
       }
@@ -401,6 +448,7 @@ export function useEmailInbox(options?: { enabled?: boolean; userIdOverride?: st
     emails,
     rules,
     backendMode,
+    googleOAuthConfigured,
     loading,
     syncing,
     unreadEmailCount,

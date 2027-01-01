@@ -1,11 +1,15 @@
 import {
+  adminClient,
   corsHeaders,
   decryptToken,
   encryptToken,
+  GMAIL_REAUTH_CODE,
+  GmailReauthError,
   json,
   refreshAccessToken,
   requireUser,
 } from "../_shared/google-oauth.ts";
+import { isInternalServiceRequest } from "../_shared/internal-auth.ts";
 import { refreshMicrosoftAccessToken } from "../_shared/microsoft-oauth.ts";
 import {
   connectSafeImapTls,
@@ -107,22 +111,32 @@ function extractBodyAndAttachments(part: GmailPart | undefined) {
   return { bodyText: bodyText || null, bodyHtml: bodyHtml || null, attachments };
 }
 
-async function syncGmailAccount(
-  admin: ReturnType<typeof import("../_shared/google-oauth.ts").adminClient>,
+async function getValidGmailAccessToken(
+  admin: ReturnType<typeof adminClient>,
   account: Record<string, unknown>,
-  maxMessages: number,
-) {
+  forceRefresh = false,
+): Promise<string> {
   let accessToken = await decryptToken(account.access_token_ciphertext as string | null);
   const refreshToken = await decryptToken(account.refresh_token_ciphertext as string | null);
   const expiresAt = account.expires_at ? new Date(String(account.expires_at)).getTime() : 0;
 
-  if (!accessToken || expiresAt < Date.now() + 60_000) {
+  if (forceRefresh || !accessToken || expiresAt < Date.now() + 60_000) {
     if (!refreshToken) {
-      throw new Error("Gmail session expired. Click Connect Gmail to refresh access in 1 click.");
+      throw new GmailReauthError(
+        "Gmail session expired. Click Reconnect Gmail to refresh access in 1 click.",
+      );
     }
-    const refreshed = await refreshAccessToken(refreshToken);
+    let refreshed: { access_token: string; expires_in?: number; scope?: string };
+    try {
+      refreshed = await refreshAccessToken(refreshToken);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "refresh failed";
+      throw new GmailReauthError(
+        `Gmail authorization expired (${detail}). Click Reconnect Gmail to restore sync.`,
+      );
+    }
     accessToken = refreshed.access_token;
-    await admin
+    const { error: updateErr } = await admin
       .from("user_email_accounts")
       .update({
         access_token_ciphertext: await encryptToken(refreshed.access_token),
@@ -132,9 +146,35 @@ async function syncGmailAccount(
         scope: refreshed.scope ?? account.scope,
       })
       .eq("id", account.id);
+    if (updateErr) throw updateErr;
   }
 
-  const headers = { Authorization: `Bearer ${accessToken}` };
+  return accessToken;
+}
+
+async function syncGmailAccount(
+  admin: ReturnType<typeof adminClient>,
+  account: Record<string, unknown>,
+  maxMessages: number,
+) {
+  let accessToken = await getValidGmailAccessToken(admin, account, false);
+  let retriedAuth = false;
+
+  const gmailFetch = async (url: string | URL): Promise<Response> => {
+    let res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (res.status === 401 && !retriedAuth) {
+      retriedAuth = true;
+      accessToken = await getValidGmailAccessToken(admin, account, true);
+      res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    }
+    if (res.status === 401) {
+      throw new GmailReauthError(
+        "Gmail access token was rejected by Google. Click Reconnect Gmail to re-authorize.",
+      );
+    }
+    return res;
+  };
+
   const messageIds = new Set<string>();
   const previousCursor = (account.sync_cursor as string | null) || null;
   let candidateHistoryId = previousCursor;
@@ -151,7 +191,7 @@ async function syncGmailAccount(
       historyUrl.searchParams.set("maxResults", String(Math.min(maxMessages, 100)));
       if (pageToken) historyUrl.searchParams.set("pageToken", pageToken);
 
-      const hRes = await fetch(historyUrl, { headers });
+      const hRes = await gmailFetch(historyUrl);
       if (hRes.ok) {
         const hBody = await hRes.json();
         usedHistorySync = true;
@@ -202,7 +242,7 @@ async function syncGmailAccount(
     const listUrl = new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages");
     listUrl.searchParams.set("maxResults", String(Math.min(maxMessages, 40)));
     listUrl.searchParams.set("q", "-in:drafts -in:spam -in:trash");
-    const listRes = await fetch(listUrl, { headers });
+    const listRes = await gmailFetch(listUrl);
     const listBody = await listRes.json().catch(() => ({}));
     if (!listRes.ok) {
       throw new Error(listBody?.error?.message || "Failed to list Gmail messages");
@@ -218,9 +258,8 @@ async function syncGmailAccount(
   const rows: Record<string, unknown>[] = [];
   let hadFetchFailure = false;
   for (const msgId of fetchIds) {
-    const msgRes = await fetch(
+    const msgRes = await gmailFetch(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}?format=full`,
-      { headers },
     );
     if (!msgRes.ok) {
       if (msgRes.status !== 404) hadFetchFailure = true;
@@ -705,18 +744,33 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
-    const { admin, user } = await requireUser(req);
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const isInternal = await isInternalServiceRequest(req, serviceRoleKey);
     const body = await req.json().catch(() => ({}));
     const accountId = typeof body?.accountId === "string" ? body.accountId : null;
-    const maxMessages = Math.min(Math.max(Number(body?.maxMessages || 30), 5), 100);
+    const syncAll = isInternal && Boolean(body?.sync_all);
+    const maxMessages = Math.min(Math.max(Number(body?.maxMessages || (syncAll ? 20 : 30)), 5), 100);
+
+    let admin = adminClient();
+    let authedUserId: string | null = null;
+    if (!syncAll) {
+      const authed = await requireUser(req);
+      admin = authed.admin;
+      authedUserId = authed.user.id;
+    }
 
     let query = admin
       .from("user_email_accounts")
       .select("*")
-      .eq("user_id", user.id)
-      .eq("sync_enabled", true);
+      .eq("sync_enabled", true)
+      .neq("status", "disconnected");
 
-    if (accountId) query = query.eq("id", accountId);
+    if (authedUserId) {
+      query = query.eq("user_id", authedUserId);
+      if (accountId) query = query.eq("id", accountId);
+    } else {
+      query = query.order("last_synced_at", { ascending: true, nullsFirst: true }).limit(40);
+    }
 
     const { data: accounts, error } = await query;
     if (error) throw error;
@@ -724,11 +778,35 @@ Deno.serve(async (req) => {
       return json({ synced: 0, tasksCreated: 0, accounts: [] });
     }
 
-    const results: Array<{ accountId: string; email: string; synced: number; mode?: string; error?: string }> = [];
+    const results: Array<{
+      accountId: string;
+      email: string;
+      synced: number;
+      mode?: string;
+      error?: string;
+      errorCode?: string;
+      skipped?: boolean;
+    }> = [];
     let totalSynced = 0;
     let totalTasksCreated = 0;
 
     for (const account of accounts) {
+      // In background pg_cron mode, skip expired popup-only Gmail accounts without marking them errored repeatedly.
+      if (
+        syncAll &&
+        account.provider === "gmail_oauth" &&
+        !account.refresh_token_ciphertext &&
+        (!account.expires_at || new Date(String(account.expires_at)).getTime() < Date.now() + 60_000)
+      ) {
+        results.push({
+          accountId: account.id,
+          email: account.email_address,
+          synced: 0,
+          skipped: true,
+        });
+        continue;
+      }
+
       try {
         await admin.from("user_email_accounts").update({ status: "syncing" }).eq("id", account.id);
         const r =
@@ -740,18 +818,25 @@ Deno.serve(async (req) => {
         totalSynced += r.synced;
         totalTasksCreated += await applyEmailAutomationRules(
           admin,
-          user.id,
+          String(account.user_id),
           (account.organization_id as string | null) ?? null,
           r.emails,
         ).catch(() => 0);
         results.push({ accountId: account.id, email: account.email_address, synced: r.synced, mode: r.mode });
       } catch (accErr) {
         const msg = accErr instanceof Error ? accErr.message : "Sync failed";
+        const isReauth = accErr instanceof GmailReauthError;
         await admin
           .from("user_email_accounts")
           .update({ status: "error", last_error: msg })
           .eq("id", account.id);
-        results.push({ accountId: account.id, email: account.email_address, synced: 0, error: msg });
+        results.push({
+          accountId: account.id,
+          email: account.email_address,
+          synced: 0,
+          error: msg,
+          ...(isReauth ? { errorCode: GMAIL_REAUTH_CODE } : {}),
+        });
       }
     }
 

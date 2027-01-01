@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { addDays, startOfDay } from "date-fns";
 import {
   ArrowLeft,
   Star,
@@ -15,27 +16,52 @@ import {
   FileText,
   Loader2,
   Reply,
+  ReplyAll,
   Sun,
   Moon,
+  CalendarClock,
+  ChevronDown,
+  Clock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useTheme } from "@/contexts/ThemeContext";
-import type { EmailAccount, InboxEmail } from "@/lib/emailIntegration";
+import {
+  isGmailReauthRequiredError,
+  type EmailAccount,
+  type InboxEmail,
+  type ReplyEmailOptions,
+} from "@/lib/emailIntegration";
 import { formatDateIST } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
+export interface ScheduleTaskFromEmailOptions {
+  dueDate?: Date;
+  dueTime?: string;
+}
+
 interface EmailMessageReaderProps {
   email: InboxEmail;
   account?: EmailAccount;
+  /** Other synced/sent messages sharing the same thread_id so replies appear live in-thread. */
+  threadMessages?: InboxEmail[];
   onBack?: () => void;
   onToggleRead: (email: InboxEmail) => Promise<void>;
   onToggleStar: (email: InboxEmail) => Promise<void>;
   onToggleArchive: (email: InboxEmail) => Promise<void>;
-  onCreateTaskFromEmail: (email: InboxEmail) => void;
-  onSendReply: (email: InboxEmail, body: string) => Promise<unknown>;
+  onCreateTaskFromEmail: (email: InboxEmail, schedule?: ScheduleTaskFromEmailOptions) => void;
+  onSendReply: (email: InboxEmail, body: string, options?: ReplyEmailOptions) => Promise<unknown>;
+  onReconnectGmail?: (account: EmailAccount) => Promise<void>;
 }
 
 function formatBytes(bytes: number): string {
@@ -99,27 +125,55 @@ function buildSandboxedHtmlDoc(rawHtml: string, darkCanvas: boolean): string {
 export function EmailMessageReader({
   email,
   account,
+  threadMessages = [],
   onBack,
   onToggleRead,
   onToggleStar,
   onToggleArchive,
   onCreateTaskFromEmail,
   onSendReply,
+  onReconnectGmail,
 }: EmailMessageReaderProps) {
   const navigate = useNavigate();
   const { theme } = useTheme();
   const [preferPlain, setPreferPlain] = useState(false);
   const [forceLightPaper, setForceLightPaper] = useState(false);
   const [replyOpen, setReplyOpen] = useState(false);
+  const [replyAll, setReplyAll] = useState(false);
+  const [replyCc, setReplyCc] = useState("");
+  const [showCcField, setShowCcField] = useState(false);
   const [replyDraft, setReplyDraft] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
 
   // Always reset reply state when switching to a different email so drafts can never be sent to the wrong recipient.
   useEffect(() => {
     setReplyOpen(false);
+    setReplyAll(false);
+    setReplyCc("");
+    setShowCcField(false);
     setReplyDraft("");
     setSendingReply(false);
   }, [email.id]);
+
+  const ownEmail = (account?.email_address || "").trim().toLowerCase();
+  const otherParticipants = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of [...email.to_addresses, ...email.cc_addresses]) {
+      const addr = p.email.trim().toLowerCase();
+      if (addr && addr !== ownEmail && addr !== email.sender_email.toLowerCase()) {
+        set.add(addr);
+      }
+    }
+    return Array.from(set);
+  }, [email.to_addresses, email.cc_addresses, email.sender_email, ownEmail]);
+
+  const followUps = useMemo(
+    () =>
+      threadMessages
+        .filter((m) => m.id !== email.id)
+        .sort((a, b) => a.received_at.localeCompare(b.received_at)),
+    [threadMessages, email.id],
+  );
 
   const initials = (email.sender_name || email.sender_email || "?")
     .split(/\s+/)
@@ -139,14 +193,40 @@ export function EmailMessageReader({
     if (!trimmed) return;
     setSendingReply(true);
     try {
-      await onSendReply(email, trimmed);
+      await onSendReply(email, trimmed, {
+        replyAll,
+        cc: replyCc.trim() || undefined,
+      });
       setReplyDraft("");
+      setReplyCc("");
+      setShowCcField(false);
       setReplyOpen(false);
-      toast.success("Reply sent");
+      toast.success(replyAll ? "Reply all sent" : "Reply sent");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not send reply");
+      const message = err instanceof Error ? err.message : "Could not send reply";
+      if (account && account.provider === "gmail_oauth" && onReconnectGmail && isGmailReauthRequiredError(err)) {
+        toast.error(message, {
+          action: {
+            label: "Reconnect Gmail",
+            onClick: () => void onReconnectGmail(account),
+          },
+        });
+      } else {
+        toast.error(message);
+      }
     } finally {
       setSendingReply(false);
+    }
+  };
+
+  const schedulePreset = (preset: "today" | "tomorrow" | "next_week") => {
+    const today = startOfDay(new Date());
+    if (preset === "today") {
+      onCreateTaskFromEmail(email, { dueDate: today });
+    } else if (preset === "tomorrow") {
+      onCreateTaskFromEmail(email, { dueDate: addDays(today, 1), dueTime: "10:00" });
+    } else {
+      onCreateTaskFromEmail(email, { dueDate: addDays(today, 7) });
     }
   };
 
@@ -239,29 +319,76 @@ export function EmailMessageReader({
             <Button
               variant="outline"
               size="sm"
-              className="h-8 text-xs text-success border-success/30 bg-success/5"
+              className="h-8 text-xs text-success border-success/30 bg-success/5 cursor-pointer"
               onClick={() => navigate(`/my-tasks?task=${email.linked_task_id}`)}
             >
               <CheckSquare className="h-3.5 w-3.5 mr-1.5" />
-              View linked task
+              Scheduled task
               <ExternalLink className="h-3 w-3 ml-1" />
             </Button>
           ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 text-xs"
-              data-testid="create-task-from-email"
-              onClick={() => onCreateTaskFromEmail(email)}
-            >
-              <CheckSquare className="h-3.5 w-3.5 mr-1.5" />
-              Create task
-            </Button>
+            <div className="inline-flex items-center rounded-md">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs rounded-r-none border-r-0 cursor-pointer"
+                data-testid="create-task-from-email"
+                onClick={() => onCreateTaskFromEmail(email)}
+              >
+                <CalendarClock className="h-3.5 w-3.5 mr-1.5 text-primary" />
+                Schedule task
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-7 rounded-l-none cursor-pointer"
+                    aria-label="Quick schedule task presets"
+                    data-testid="quick-schedule-task-menu"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuItem
+                    data-testid="schedule-task-today"
+                    onClick={() => schedulePreset("today")}
+                  >
+                    <Clock className="h-3.5 w-3.5 mr-2 text-primary" />
+                    Schedule for Today
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid="schedule-task-tomorrow"
+                    onClick={() => schedulePreset("tomorrow")}
+                  >
+                    <CalendarClock className="h-3.5 w-3.5 mr-2 text-primary" />
+                    Tomorrow · 10:00 AM
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid="schedule-task-next-week"
+                    onClick={() => schedulePreset("next_week")}
+                  >
+                    <CalendarClock className="h-3.5 w-3.5 mr-2 text-muted-foreground" />
+                    Next week (+7 days)
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => onCreateTaskFromEmail(email)}>
+                    <CheckSquare className="h-3.5 w-3.5 mr-2" />
+                    Custom date, project & assignee…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           )}
           <Button
             size="sm"
-            className="h-8 text-xs"
-            onClick={() => setReplyOpen(true)}
+            className="h-8 text-xs cursor-pointer"
+            data-testid="toolbar-reply-btn"
+            onClick={() => {
+              setReplyAll(false);
+              setReplyOpen(true);
+            }}
           >
             <Reply className="h-3.5 w-3.5 mr-1.5" />
             Reply
@@ -379,13 +506,77 @@ export function EmailMessageReader({
             </div>
           )}
 
-          {/* Inline Reply Composer */}
-          {replyOpen && (
-            <div className="rounded-lg border bg-card p-3.5 space-y-2.5 animate-fade-in">
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>
-                  Replying to <strong className="text-foreground">{email.sender_name || email.sender_email}</strong>
-                </span>
+          {/* Live thread follow-ups (sent replies from TaskFlow Pro & synced thread messages) */}
+          {followUps.length > 0 && (
+            <div className="space-y-2.5 pt-1" data-testid="email-thread-history">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                Thread conversation ({followUps.length + 1})
+              </p>
+              {followUps.map((msg) => (
+                <div
+                  key={msg.id}
+                  className="rounded-lg border bg-card/80 p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-semibold text-foreground truncate">
+                        {msg.folder === "sent" ? "You" : msg.sender_name || msg.sender_email}
+                      </span>
+                      {msg.folder === "sent" && (
+                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4">
+                          Sent from TaskFlow
+                        </Badge>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-mono-num text-muted-foreground shrink-0">
+                      {formatDateIST(msg.received_at, {
+                        day: "numeric",
+                        month: "short",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </div>
+                  <p className="text-xs text-foreground/90 whitespace-pre-wrap leading-relaxed">
+                    {msg.body_text || msg.snippet || "(Empty reply)"}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Always-ready Inline Reply Bar & Composer */}
+          {replyOpen ? (
+            <div
+              className="rounded-lg border border-primary/30 bg-card p-3.5 space-y-2.5 animate-fade-in"
+              data-testid="inline-reply-composer"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-muted-foreground">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span>
+                    {replyAll ? "Replying all to " : "Replying to "}
+                    <strong className="text-foreground">{email.sender_name || email.sender_email}</strong>
+                  </span>
+                  {otherParticipants.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setReplyAll((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted cursor-pointer"
+                    >
+                      <ReplyAll className="h-3 w-3" />
+                      {replyAll
+                        ? `Reply all (+${otherParticipants.length})`
+                        : "Switch to Reply all"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowCcField((v) => !v)}
+                    className="text-[11px] text-primary hover:underline cursor-pointer"
+                  >
+                    {showCcField ? "Hide Cc" : "+ Cc"}
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => setReplyOpen(false)}
@@ -394,8 +585,23 @@ export function EmailMessageReader({
                   Cancel
                 </button>
               </div>
+              {replyAll && otherParticipants.length > 0 && (
+                <p className="text-[11px] text-muted-foreground truncate">
+                  Also Cc: <span className="font-mono">{otherParticipants.join(", ")}</span>
+                </p>
+              )}
+              {showCcField && (
+                <Input
+                  aria-label="Additional Cc recipients"
+                  value={replyCc}
+                  onChange={(e) => setReplyCc(e.target.value)}
+                  placeholder="Add Cc emails separated by commas…"
+                  className="h-8 text-xs bg-background"
+                />
+              )}
               <Textarea
                 autoFocus
+                data-testid="inline-reply-textarea"
                 value={replyDraft}
                 onChange={(e) => setReplyDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -404,24 +610,25 @@ export function EmailMessageReader({
                     void handleReplySubmit();
                   }
                 }}
-                placeholder="Write your reply… (Ctrl+Enter to send)"
-                className="min-h-[104px] text-sm resize-y bg-background"
+                placeholder="Write your reply… (Ctrl+Enter to send directly via your connected mailbox)"
+                className="min-h-[108px] text-sm resize-y bg-background"
               />
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[11px] text-muted-foreground">
                   {account
-                    ? `Sending from ${account.email_address} (${
+                    ? `Sending in-thread from ${account.email_address} (${
                         account.provider === "gmail_oauth"
                           ? "Gmail"
                           : account.provider === "outlook_oauth"
                             ? "Outlook"
                             : "SMTP"
                       })`
-                    : "Reply"}
+                    : "In-app reply"}
                 </span>
                 <Button
                   size="sm"
-                  className="h-8 text-xs"
+                  className="h-8 text-xs cursor-pointer"
+                  data-testid="send-inline-reply-btn"
                   disabled={sendingReply || !replyDraft.trim()}
                   onClick={() => void handleReplySubmit()}
                 >
@@ -432,6 +639,54 @@ export function EmailMessageReader({
                   )}
                   Send reply
                 </Button>
+              </div>
+            </div>
+          ) : (
+            <div
+              className="rounded-lg border border-border/80 bg-card/70 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap"
+              data-testid="inline-reply-bar"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setReplyAll(false);
+                  setReplyOpen(true);
+                }}
+                className="flex-1 min-w-[180px] text-left text-xs text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 cursor-pointer py-1"
+              >
+                <Reply className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="truncate">
+                  Reply directly to <strong className="text-foreground">{email.sender_name || email.sender_email}</strong>…
+                </span>
+              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {otherParticipants.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                    onClick={() => {
+                      setReplyAll(true);
+                      setReplyOpen(true);
+                    }}
+                  >
+                    <ReplyAll className="h-3.5 w-3.5 mr-1" />
+                    Reply all
+                  </Button>
+                )}
+                {!email.linked_task_id && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2.5 text-xs cursor-pointer"
+                    onClick={() => onCreateTaskFromEmail(email)}
+                  >
+                    <CalendarClock className="h-3.5 w-3.5 mr-1 text-primary" />
+                    Schedule task
+                  </Button>
+                )}
               </div>
             </div>
           )}

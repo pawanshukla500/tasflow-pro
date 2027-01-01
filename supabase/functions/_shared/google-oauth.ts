@@ -18,6 +18,7 @@ export const gmailScopes = [
   "profile",
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/gmail.send",
 ];
 
 export const workspaceScopes = [
@@ -27,7 +28,18 @@ export const workspaceScopes = [
   "https://www.googleapis.com/auth/calendar.readonly",
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/gmail.send",
 ];
+
+export const GMAIL_REAUTH_CODE = "GMAIL_REAUTH_REQUIRED";
+
+export class GmailReauthError extends Error {
+  readonly code = GMAIL_REAUTH_CODE;
+  constructor(message: string) {
+    super(message);
+    this.name = "GmailReauthError";
+  }
+}
 
 export type GoogleScopeMode = "calendar" | "gmail" | "workspace";
 
@@ -39,7 +51,17 @@ export function scopesForMode(mode: unknown): { mode: GoogleScopeMode; scopes: s
 
 export function hasGmailScope(scopeString: string | null | undefined): boolean {
   const s = (scopeString || "").toLowerCase();
-  return s.includes("gmail.readonly") || s.includes("gmail.modify") || s.includes("mail.google.com");
+  return (
+    s.includes("gmail.readonly") ||
+    s.includes("gmail.modify") ||
+    s.includes("gmail.send") ||
+    s.includes("mail.google.com")
+  );
+}
+
+export function hasGmailModifyScope(scopeString: string | null | undefined): boolean {
+  const s = (scopeString || "").toLowerCase();
+  return s.includes("gmail.modify") || s.includes("mail.google.com");
 }
 
 export function json(body: unknown, status = 200) {
@@ -211,4 +233,28 @@ export async function fetchGoogleUserInfo(accessToken: string) {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body?.error_description || body?.error || "Failed to read Google profile");
   return body as { sub?: string; email?: string; name?: string };
+}
+
+export async function probeGoogleTokenInfo(accessToken: string): Promise<{
+  scope?: string;
+  email?: string;
+  expiresInSeconds?: number;
+} | null> {
+  try {
+    const res = await fetch("https://oauth2.googleapis.com/tokeninfo", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ access_token: accessToken }),
+    });
+    if (!res.ok) return null;
+    const body = await res.json().catch(() => ({}));
+    const rawExpires = Number(body?.expires_in);
+    return {
+      scope: typeof body?.scope === "string" ? body.scope : undefined,
+      email: typeof body?.email === "string" ? body.email : undefined,
+      expiresInSeconds: Number.isFinite(rawExpires) && rawExpires > 0 ? rawExpires : undefined,
+    };
+  } catch {
+    return null;
+  }
 }

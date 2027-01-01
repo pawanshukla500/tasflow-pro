@@ -33,6 +33,10 @@ interface CreateTaskModalProps {
   initialProjectId?: string | null;
   initialTitle?: string;
   initialDescription?: string;
+  initialDueDate?: Date;
+  initialDueTime?: string;
+  initialPriority?: Priority;
+  initialAssignees?: string[];
   previewUsers?: UserOption[];
   previewProjects?: ProjectOption[];
 }
@@ -63,21 +67,25 @@ const CreateTaskModal = ({
   initialProjectId,
   initialTitle,
   initialDescription,
+  initialDueDate,
+  initialDueTime,
+  initialPriority,
+  initialAssignees,
   previewUsers,
   previewProjects,
 }: CreateTaskModalProps) => {
   const { user } = useAuth();
-  const [priority, setPriority] = useState<Priority>("medium");
+  const [priority, setPriority] = useState<Priority>(initialPriority || "medium");
   const [title, setTitle] = useState(initialTitle || "");
   const [description, setDescription] = useState(initialDescription || "");
-  const [assignees, setAssignees] = useState<string[]>([]);
+  const [assignees, setAssignees] = useState<string[]>(initialAssignees || []);
   const [deptId, setDeptId] = useState("");
   const [projectId, setProjectId] = useState(initialProjectId || "");
   const [sectionId, setSectionId] = useState("");
   const [estimatedHours, setEstimatedHours] = useState("");
   const [loggedHours, setLoggedHours] = useState("");
-  const [dueDate, setDueDate] = useState<Date | undefined>(undefined);
-  const [dueTime, setDueTime] = useState<string>("");
+  const [dueDate, setDueDate] = useState<Date | undefined>(initialDueDate);
+  const [dueTime, setDueTime] = useState<string>(initialDueTime || "");
   const [status, setStatus] = useState(initialStatus || "todo");
   const [frequency, setFrequency] = useState<string>("none");
   const [saving, setSaving] = useState(false);

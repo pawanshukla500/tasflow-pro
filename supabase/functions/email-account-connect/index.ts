@@ -3,7 +3,10 @@ import {
   decryptToken,
   encryptToken,
   fetchGoogleUserInfo,
+  hasGmailModifyScope,
   json,
+  probeGoogleTokenInfo,
+  refreshAccessToken,
   requireUser,
 } from "../_shared/google-oauth.ts";
 import {
@@ -316,7 +319,9 @@ async function testImapLogin(host: string, port: number, email: string, password
 }
 
 const ACCOUNT_SELECT =
-  "id, user_id, organization_id, provider, email_address, display_name, status, scope, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, sync_enabled, last_synced_at, last_error, synced_count, created_at, updated_at";
+  "id, user_id, organization_id, provider, auth_mode, email_address, display_name, status, scope, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, expires_at, sync_enabled, last_synced_at, last_error, synced_count, created_at, updated_at";
+const ACCOUNT_SELECT_LEGACY =
+  "id, user_id, organization_id, provider, email_address, display_name, status, scope, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, expires_at, sync_enabled, last_synced_at, last_error, synced_count, created_at, updated_at";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -343,15 +348,24 @@ Deno.serve(async (req) => {
         return json({ error: "Google did not return a verified email address" }, 400);
       }
 
+      // Inspect granted scopes + exact lifetime via Google tokeninfo (POST form body, not query string).
+      const tokenInfo = await probeGoogleTokenInfo(accessToken);
+
       // Confirm Gmail API accessibility before saving.
       const gmailProbe = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (!gmailProbe.ok) {
         const errBody = await gmailProbe.json().catch(() => ({}));
+        const rawErr = String(errBody?.error?.message || "");
+        if (gmailProbe.status === 403 || /insufficient|scope|permission/i.test(rawErr)) {
+          throw new Error(
+            "Gmail permission was not granted on the Google consent screen. Please tick the Gmail access checkbox and try again.",
+          );
+        }
         throw new Error(
-          errBody?.error?.message ||
-            "Gmail permission was not granted. Please allow Gmail access in the Google popup.",
+          rawErr ||
+            "Gmail API could not be accessed with this Google account. Ensure Gmail API is enabled and permissions are approved.",
         );
       }
 
@@ -362,8 +376,25 @@ Deno.serve(async (req) => {
         .eq("id", user.id)
         .maybeSingle();
 
+      // Preserve any existing offline refresh token for this exact mailbox if previously connected via server OAuth.
+      const { data: existingRow } = await admin
+        .from("user_email_accounts")
+        .select("refresh_token_ciphertext")
+        .eq("user_id", user.id)
+        .eq("provider", "gmail_oauth")
+        .eq("email_address", normalizedEmail)
+        .maybeSingle();
+
       const accessCiphertext = await encryptToken(accessToken);
-      const expiresAt = new Date(Date.now() + 55 * 60_000).toISOString();
+      const lifetimeSeconds = Math.min(
+        Math.max(tokenInfo?.expiresInSeconds ?? 3300, 300),
+        3600,
+      );
+      const expiresAt = new Date(Date.now() + lifetimeSeconds * 1000).toISOString();
+      const grantedScope =
+        tokenInfo?.scope ||
+        "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send";
+      const hasOfflineRefresh = Boolean(existingRow?.refresh_token_ciphertext);
 
       const baseRow = {
         user_id: user.id,
@@ -372,8 +403,11 @@ Deno.serve(async (req) => {
         email_address: normalizedEmail,
         display_name: googleUser.name?.trim() || normalizedEmail,
         status: "connected",
-        scope: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.modify",
+        scope: grantedScope,
         access_token_ciphertext: accessCiphertext,
+        ...(hasOfflineRefresh
+          ? { refresh_token_ciphertext: existingRow!.refresh_token_ciphertext }
+          : {}),
         expires_at: expiresAt,
         sync_enabled: true,
         last_error: null,
@@ -381,18 +415,100 @@ Deno.serve(async (req) => {
 
       let res = await admin
         .from("user_email_accounts")
-        .upsert({ ...baseRow, auth_mode: "firebase_popup" }, { onConflict: "user_id,provider,email_address" })
+        .upsert(
+          { ...baseRow, auth_mode: hasOfflineRefresh ? "oauth" : "firebase_popup" },
+          { onConflict: "user_id,provider,email_address" },
+        )
         .select(ACCOUNT_SELECT)
         .single();
       if (res.error && /auth_mode|42703|schema cache/i.test(res.error.message)) {
         res = await admin
           .from("user_email_accounts")
           .upsert(baseRow, { onConflict: "user_id,provider,email_address" })
-          .select(ACCOUNT_SELECT)
+          .select(ACCOUNT_SELECT_LEGACY)
           .single();
       }
       if (res.error) throw res.error;
       return json({ account: res.data });
+    }
+
+    if (action === "sync_gmail_flags") {
+      // Best-effort two-way Gmail label sync when a user marks read/unread, stars, or archives in TaskFlow Inbox.
+      const emailId = typeof body?.emailId === "string" ? body.emailId : "";
+      if (!emailId) return json({ synced: false });
+
+      const { data: mailRow } = await admin
+        .from("inbox_emails")
+        .select("id, account_id, provider_message_id")
+        .eq("id", emailId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (!mailRow?.provider_message_id) return json({ synced: false });
+
+      const { data: acc } = await admin
+        .from("user_email_accounts")
+        .select("id, provider, scope, access_token_ciphertext, refresh_token_ciphertext, expires_at")
+        .eq("id", mailRow.account_id)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (!acc || acc.provider !== "gmail_oauth" || !hasGmailModifyScope(acc.scope)) {
+        return json({ synced: false });
+      }
+
+      const addLabelIds: string[] = [];
+      const removeLabelIds: string[] = [];
+      if (typeof body?.is_read === "boolean") {
+        if (body.is_read) removeLabelIds.push("UNREAD");
+        else addLabelIds.push("UNREAD");
+      }
+      if (typeof body?.is_starred === "boolean") {
+        if (body.is_starred) addLabelIds.push("STARRED");
+        else removeLabelIds.push("STARRED");
+      }
+      if (typeof body?.is_archived === "boolean") {
+        if (body.is_archived) removeLabelIds.push("INBOX");
+        else addLabelIds.push("INBOX");
+      }
+      if (addLabelIds.length === 0 && removeLabelIds.length === 0) {
+        return json({ synced: false });
+      }
+
+      let accessToken = await decryptToken(acc.access_token_ciphertext as string | null);
+      const refreshToken = await decryptToken(acc.refresh_token_ciphertext as string | null);
+      const expiresAt = acc.expires_at ? new Date(String(acc.expires_at)).getTime() : 0;
+
+      if ((!accessToken || expiresAt < Date.now() + 60_000) && refreshToken) {
+        try {
+          const refreshed = await refreshAccessToken(refreshToken);
+          accessToken = refreshed.access_token;
+          await admin
+            .from("user_email_accounts")
+            .update({
+              access_token_ciphertext: await encryptToken(refreshed.access_token),
+              expires_at: refreshed.expires_in
+                ? new Date(Date.now() + refreshed.expires_in * 1000).toISOString()
+                : null,
+            })
+            .eq("id", acc.id);
+        } catch {
+          return json({ synced: false });
+        }
+      }
+      if (!accessToken) return json({ synced: false });
+
+      const modifyUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+        String(mailRow.provider_message_id),
+      )}/modify`;
+      const modRes = await fetch(modifyUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ addLabelIds, removeLabelIds }),
+      }).catch(() => null);
+
+      return json({ synced: Boolean(modRes?.ok) });
     }
 
     if (action === "disconnect") {
@@ -421,8 +537,20 @@ Deno.serve(async (req) => {
         }
       }
 
-      await admin.from("inbox_emails").delete().eq("account_id", accountId).eq("user_id", user.id);
-      await admin.from("user_email_accounts").delete().eq("id", accountId).eq("user_id", user.id);
+      const { error: delEmailsErr } = await admin
+        .from("inbox_emails")
+        .delete()
+        .eq("account_id", accountId)
+        .eq("user_id", user.id);
+      if (delEmailsErr) throw delEmailsErr;
+
+      const { error: delAccountErr } = await admin
+        .from("user_email_accounts")
+        .delete()
+        .eq("id", accountId)
+        .eq("user_id", user.id);
+      if (delAccountErr) throw delAccountErr;
+
       return json({ disconnected: true, accountId });
     }
 
@@ -431,15 +559,24 @@ Deno.serve(async (req) => {
       const syncEnabled = Boolean(body?.syncEnabled);
       if (!accountId) return json({ error: "accountId is required" }, 400);
 
-      const { data, error } = await admin
+      let toggleRes = await admin
         .from("user_email_accounts")
         .update({ sync_enabled: syncEnabled })
         .eq("id", accountId)
         .eq("user_id", user.id)
         .select(ACCOUNT_SELECT)
         .single();
-      if (error) throw error;
-      return json({ account: data });
+      if (toggleRes.error && /auth_mode|42703|schema cache/i.test(toggleRes.error.message)) {
+        toggleRes = await admin
+          .from("user_email_accounts")
+          .update({ sync_enabled: syncEnabled })
+          .eq("id", accountId)
+          .eq("user_id", user.id)
+          .select(ACCOUNT_SELECT_LEGACY)
+          .single();
+      }
+      if (toggleRes.error) throw toggleRes.error;
+      return json({ account: toggleRes.data });
     }
 
     // Default: connect_imap
@@ -493,18 +630,18 @@ Deno.serve(async (req) => {
       last_error: null,
     };
 
-    let res = await admin
-      .from("user_email_accounts")
-      .upsert({ ...baseRow, auth_mode: "imap" }, { onConflict: "user_id,provider,email_address" })
-      .select(ACCOUNT_SELECT)
-      .single();
-    if (res.error && /auth_mode|42703|schema cache/i.test(res.error.message)) {
-      res = await admin
+      let res = await admin
         .from("user_email_accounts")
-        .upsert(baseRow, { onConflict: "user_id,provider,email_address" })
+        .upsert({ ...baseRow, auth_mode: "imap" }, { onConflict: "user_id,provider,email_address" })
         .select(ACCOUNT_SELECT)
         .single();
-    }
+      if (res.error && /auth_mode|42703|schema cache/i.test(res.error.message)) {
+        res = await admin
+          .from("user_email_accounts")
+          .upsert(baseRow, { onConflict: "user_id,provider,email_address" })
+          .select(ACCOUNT_SELECT_LEGACY)
+          .single();
+      }
 
     if (res.error) throw res.error;
     return json({ account: res.data });

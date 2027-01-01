@@ -44,20 +44,35 @@ Deno.serve(async (req) => {
     const googleUser = await fetchGoogleUserInfo(tokens.access_token);
     if (!googleUser.email) throw new Error("Google account did not return an email address");
 
-    const normalizedEmail = googleUser.email.toLowerCase();
+    const normalizedEmail = googleUser.email.trim().toLowerCase();
     const grantedScope = tokens.scope ?? "";
     const gmailGranted = hasGmailScope(grantedScope);
     const accessCiphertext = await encryptToken(tokens.access_token);
 
-    const { data: existing } = await admin
-      .from("user_google_connections")
+    // Look up existing refresh tokens scoped to THIS exact email address so connecting a
+    // second Gmail account never reuses another mailbox's refresh token.
+    const { data: existingEmailAcc } = await admin
+      .from("user_email_accounts")
       .select("refresh_token_ciphertext")
+      .eq("user_id", stateRow.user_id)
+      .eq("provider", "gmail_oauth")
+      .eq("email_address", normalizedEmail)
+      .maybeSingle();
+
+    const { data: existingGoogleConn } = await admin
+      .from("user_google_connections")
+      .select("google_email, refresh_token_ciphertext")
       .eq("user_id", stateRow.user_id)
       .maybeSingle();
 
+    const matchingConnRefresh =
+      existingGoogleConn?.google_email?.toLowerCase() === normalizedEmail
+        ? existingGoogleConn.refresh_token_ciphertext
+        : null;
+
     const refreshCiphertext = tokens.refresh_token
       ? await encryptToken(tokens.refresh_token)
-      : existing?.refresh_token_ciphertext ?? null;
+      : existingEmailAcc?.refresh_token_ciphertext ?? matchingConnRefresh ?? null;
 
     const expiresAt = tokens.expires_in
       ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
@@ -73,7 +88,7 @@ Deno.serve(async (req) => {
         provider: "gmail_oauth",
         auth_mode: "oauth",
         email_address: normalizedEmail,
-        display_name: googleUser.name ?? normalizedEmail,
+        display_name: googleUser.name?.trim() || normalizedEmail,
         status: "connected",
         scope: grantedScope,
         access_token_ciphertext: accessCiphertext,
@@ -88,7 +103,8 @@ Deno.serve(async (req) => {
       }
       gmailAccountConnected = true;
     } else {
-      // Calendar-only reconnect: disable any previously connected Gmail OAuth inbox account so email-sync stops.
+      // Calendar-only reconnect: only disable the matching email's Gmail row if it lacked Gmail scope,
+      // preserving any other Gmail mailboxes the user has connected.
       const { error: disableErr } = await admin
         .from("user_email_accounts")
         .update({
@@ -98,12 +114,20 @@ Deno.serve(async (req) => {
           last_error: "Gmail scope not granted on latest Google reconnect",
         })
         .eq("user_id", stateRow.user_id)
-        .eq("provider", "gmail_oauth");
+        .eq("provider", "gmail_oauth")
+        .eq("email_address", normalizedEmail);
       if (disableErr) {
         console.error("Failed to disable stale Gmail inbox account:", disableErr);
         throw new Error(`Failed to clear stale Gmail inbox account: ${disableErr.message}`);
       }
     }
+
+    const { count: connectedGmailCount } = await admin
+      .from("user_email_accounts")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", stateRow.user_id)
+      .eq("provider", "gmail_oauth")
+      .eq("status", "connected");
 
     const { error: upsertErr } = await admin.from("user_google_connections").upsert({
       user_id: stateRow.user_id,
@@ -115,13 +139,13 @@ Deno.serve(async (req) => {
       refresh_token_ciphertext: refreshCiphertext,
       expires_at: expiresAt,
       calendar_sync_enabled: true,
-      // Reflects freshly verified Gmail inbox setup so connection & inbox state stay consistent.
-      gmail_tasks_enabled: gmailAccountConnected,
+      // Reflects freshly verified Gmail inbox setup (or other active Gmail accounts).
+      gmail_tasks_enabled: gmailAccountConnected || (connectedGmailCount ?? 0) > 0,
     }, { onConflict: "user_id" });
     if (upsertErr) {
       if (gmailAccountConnected) {
         // Compensating rollback so a failed user_google_connections write never leaves an active inbox sync row.
-        await admin
+        const { error: rollbackErr } = await admin
           .from("user_email_accounts")
           .update({
             status: "disconnected",
@@ -131,6 +155,9 @@ Deno.serve(async (req) => {
           .eq("user_id", stateRow.user_id)
           .eq("provider", "gmail_oauth")
           .eq("email_address", normalizedEmail);
+        if (rollbackErr) {
+          console.error("Failed compensating rollback on user_email_accounts:", rollbackErr);
+        }
       }
       throw upsertErr;
     }

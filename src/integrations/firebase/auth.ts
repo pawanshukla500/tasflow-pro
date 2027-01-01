@@ -12,8 +12,10 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   getAuth,
-  setPersistence,
+  initializeAuth,
   inMemoryPersistence,
+  browserPopupRedirectResolver,
+  type Auth,
   type User as FirebaseUser,
 } from "firebase/auth";
 import { getApps, initializeApp } from "firebase/app";
@@ -159,14 +161,15 @@ export function isFirebaseAuthError(err: unknown, code: string): boolean {
 
 const GMAIL_CONNECT_APP_NAME = "taskflow-gmail-connect";
 
+let cachedGmailSecondaryAuth: Auth | null = null;
+
 /**
- * Request a Google Gmail OAuth access token via an isolated, in-memory Firebase secondary app
- * so ANY user can connect ANY Gmail/Google Workspace mailbox in 1 click without altering
- * their signed-in TaskFlow Pro session.
+ * Synchronously obtain (or initialize) an isolated, in-memory Firebase Auth instance
+ * dedicated to Gmail OAuth popups. Keeping initialization strictly synchronous guarantees
+ * `signInWithPopup` executes inside the original browser click gesture without popup blocking.
  */
-export async function firebaseRequestGmailAccessToken(options?: {
-  loginHint?: string;
-}): Promise<{ accessToken: string; email: string; displayName: string }> {
+function getOrCreateGmailPopupAuth(): Auth {
+  if (cachedGmailSecondaryAuth) return cachedGmailSecondaryAuth;
   if (!env.firebase.apiKey || !env.firebase.projectId) {
     throw new Error("Google sign-in is not configured on this workspace.");
   }
@@ -185,16 +188,49 @@ export async function firebaseRequestGmailAccessToken(options?: {
       GMAIL_CONNECT_APP_NAME,
     );
 
-  const secondaryAuth = getAuth(secondaryApp);
-  await setPersistence(secondaryAuth, inMemoryPersistence);
+  try {
+    cachedGmailSecondaryAuth = initializeAuth(secondaryApp, {
+      persistence: inMemoryPersistence,
+      ...(typeof browserPopupRedirectResolver === "function"
+        ? { popupRedirectResolver: browserPopupRedirectResolver }
+        : {}),
+    });
+  } catch {
+    // Already initialized earlier in this JS runtime (e.g., HMR or repeated call).
+    cachedGmailSecondaryAuth = getAuth(secondaryApp);
+  }
+  return cachedGmailSecondaryAuth;
+}
+
+/** Pre-initialize the isolated Gmail popup Auth instance ahead of a user click. */
+export function prewarmGmailPopupAuth(): void {
+  if (!env.firebase.apiKey || !env.firebase.projectId) return;
+  try {
+    getOrCreateGmailPopupAuth();
+  } catch {
+    /* non-fatal; retried on click */
+  }
+}
+
+/**
+ * Request a Google Gmail OAuth access token via an isolated, in-memory Firebase secondary app
+ * so ANY user can connect ANY Gmail/Google Workspace mailbox in 1 click without altering
+ * their signed-in TaskFlow Pro session or triggering browser popup blockers.
+ */
+export async function firebaseRequestGmailAccessToken(options?: {
+  loginHint?: string;
+  isReconnect?: boolean;
+}): Promise<{ accessToken: string; email: string; displayName: string }> {
+  const secondaryAuth = getOrCreateGmailPopupAuth();
 
   const provider = new GoogleAuthProvider();
   provider.addScope("email");
   provider.addScope("profile");
   provider.addScope("https://www.googleapis.com/auth/gmail.readonly");
   provider.addScope("https://www.googleapis.com/auth/gmail.modify");
+  provider.addScope("https://www.googleapis.com/auth/gmail.send");
   provider.setCustomParameters({
-    prompt: "select_account consent",
+    prompt: options?.isReconnect && options?.loginHint ? "consent" : "select_account consent",
     ...(options?.loginHint ? { login_hint: options.loginHint } : {}),
   });
 
@@ -214,10 +250,19 @@ export async function firebaseRequestGmailAccessToken(options?: {
       throw new Error("Google authorization was cancelled before completing.");
     }
     if (code === "auth/popup-blocked") {
-      throw new Error("Browser blocked the Google sign-in popup. Allow popups for this site and try again.");
+      throw new Error(
+        "Browser blocked the Google sign-in popup. Allow popups for this site and click Connect Gmail again.",
+      );
+    }
+    if (code === "auth/operation-not-allowed") {
+      throw new Error(
+        "Google Sign-In is not enabled in Firebase Authentication. Enable Google in Firebase Console or use Gmail App Password.",
+      );
     }
     if (code === "auth/unauthorized-domain") {
-      throw new Error(`Domain "${window.location.hostname}" is not authorized in Firebase Auth.`);
+      throw new Error(
+        `Domain "${window.location.hostname}" is not authorized in Firebase Auth > Settings > Authorized domains.`,
+      );
     }
     throw err;
   } finally {

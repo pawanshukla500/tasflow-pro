@@ -39,7 +39,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { EMAIL_PROVIDER_PRESETS, type EmailAccount } from "@/lib/emailIntegration";
+import {
+  EMAIL_PROVIDER_PRESETS,
+  isGmailReauthRequiredError,
+  needsGmailReconnect,
+  type EmailAccount,
+} from "@/lib/emailIntegration";
 import type { GoogleConnection } from "@/lib/googleIntegration";
 import type { UseEmailInboxResult } from "@/hooks/useEmailInbox";
 import { useProjects } from "@/hooks/useProjects";
@@ -83,6 +88,7 @@ export function EmailIntegrationsHub({
   const { projects } = useProjects();
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
+  const [reconnectingAccountId, setReconnectingAccountId] = useState<string | null>(null);
   const [pendingDisconnect, setPendingDisconnect] = useState<EmailAccount | null>(null);
   const [composeOpen, setComposeOpen] = useState(false);
 
@@ -94,10 +100,46 @@ export function EmailIntegrationsHub({
   const [rulePriority, setRulePriority] = useState<"low" | "medium" | "high" | "urgent">("high");
   const [savingRule, setSavingRule] = useState(false);
 
+  const handleReconnectGmail = async (account: EmailAccount) => {
+    setReconnectingAccountId(account.id);
+    try {
+      const res = await emailInbox.connectGmailOAuth(
+        `${window.location.origin}/integrations?section=email`,
+        account.email_address,
+        { isReconnect: true },
+      );
+      if (res.mode === "popup") {
+        toast.success(`Reconnected ${account.email_address}. Syncing latest messages…`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not reconnect Gmail");
+    } finally {
+      setReconnectingAccountId(null);
+    }
+  };
+
   const handleSyncOne = async (account: EmailAccount) => {
     setSyncingAccountId(account.id);
     try {
       const res = await emailInbox.syncNow(account.id);
+      const accountResult = res.accounts?.find((a) => a.accountId === account.id);
+      if (accountResult?.error) {
+        if (
+          account.provider === "gmail_oauth" &&
+          (accountResult.errorCode === "GMAIL_REAUTH_REQUIRED" ||
+            isGmailReauthRequiredError(accountResult.error))
+        ) {
+          toast.error(accountResult.error, {
+            action: {
+              label: "Reconnect Gmail",
+              onClick: () => void handleReconnectGmail(account),
+            },
+          });
+        } else {
+          toast.error(accountResult.error);
+        }
+        return;
+      }
       const taskNote =
         res.tasksCreated && res.tasksCreated > 0
           ? ` (${res.tasksCreated} task${res.tasksCreated === 1 ? "" : "s"} auto-created)`
@@ -166,8 +208,8 @@ export function EmailIntegrationsHub({
   const renderProviderSubtitle = (acc: EmailAccount) => {
     if (acc.provider === "gmail_oauth") {
       return acc.auth_mode === "firebase_popup"
-        ? "Gmail · Connected via Google"
-        : "Gmail OAuth · Incremental History sync";
+        ? "Gmail · 1-Click Google session"
+        : "Gmail OAuth 2.0 · Auto background sync";
     }
     if (acc.provider === "outlook_oauth") {
       return "Outlook / Microsoft 365 · Graph Delta sync";
@@ -181,6 +223,14 @@ export function EmailIntegrationsHub({
         <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
           <PauseCircle className="h-3 w-3" />
           Paused
+        </span>
+      );
+    }
+    if (needsGmailReconnect(acc)) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-medium text-warning">
+          <AlertCircle className="h-3 w-3" />
+          Reconnect Gmail
         </span>
       );
     }
@@ -392,7 +442,7 @@ export function EmailIntegrationsHub({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t text-[11px] text-muted-foreground">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t text-[11px] text-muted-foreground flex-wrap">
                     <div className="font-mono-num">
                       <span>{acc.synced_count} synced</span>
                       {" · "}
@@ -409,6 +459,20 @@ export function EmailIntegrationsHub({
                     </div>
 
                     <div className="flex items-center gap-1.5">
+                      {needsGmailReconnect(acc) && (
+                        <Button
+                          size="sm"
+                          className="h-7 px-2.5 text-xs cursor-pointer"
+                          data-testid={`reconnect-gmail-btn-${acc.email_address}`}
+                          onClick={() => void handleReconnectGmail(acc)}
+                          disabled={reconnectingAccountId === acc.id}
+                        >
+                          <span className="h-4 w-4 rounded-full bg-white flex items-center justify-center mr-1.5 shrink-0">
+                            <AiBrandIcon brand="google" size={11} />
+                          </span>
+                          {reconnectingAccountId === acc.id ? "Reconnecting…" : "Reconnect Gmail"}
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"

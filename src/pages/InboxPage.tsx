@@ -20,6 +20,8 @@ import {
   Sparkles,
   Keyboard,
   PenSquare,
+  AlertCircle,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,12 +34,22 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useWorkspaceNav } from "@/contexts/WorkspaceNavContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { useInAppNotifications, type InAppNotification } from "@/hooks/useInAppNotifications";
-import { EmailMessageReader } from "@/components/EmailMessageReader";
+import {
+  EmailMessageReader,
+  type ScheduleTaskFromEmailOptions,
+} from "@/components/EmailMessageReader";
 import { ComposeEmailDialog } from "@/components/ComposeEmailDialog";
 import { TeamChatPanel } from "@/components/TeamChatPanel";
 import CreateTaskModal from "@/components/CreateTaskModal";
-import type { InboxEmail } from "@/lib/emailIntegration";
+import { AiBrandIcon } from "@/components/AiBrandIcon";
+import {
+  isGmailReauthRequiredError,
+  needsGmailReconnect,
+  type EmailAccount,
+  type InboxEmail,
+} from "@/lib/emailIntegration";
 import { formatDateIST, formatTimeIST } from "@/lib/time";
 import { notificationActionToPath } from "@/lib/notificationNavigation";
 import { cn } from "@/lib/utils";
@@ -77,6 +89,7 @@ function senderInitials(name: string | null | undefined, email: string): string 
 const InboxPage = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { user } = useAuth();
   const { inboxFilter, setInboxFilter, openConnectEmail, emailInbox } = useWorkspaceNav();
   const {
     notifications,
@@ -86,8 +99,15 @@ const InboxPage = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
-  const [taskFromEmail, setTaskFromEmail] = useState<InboxEmail | null>(null);
+  const [taskFromEmail, setTaskFromEmail] = useState<{
+    email: InboxEmail;
+    dueDate?: Date;
+    dueTime?: string;
+    priority?: "critical" | "high" | "medium" | "low";
+  } | null>(null);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [connectingGmail, setConnectingGmail] = useState(false);
+  const [reconnectingGmailId, setReconnectingGmailId] = useState<string | null>(null);
   const listContainerRef = useRef<HTMLDivElement>(null);
 
   // Handle Google/Gmail and Microsoft/Outlook OAuth callback query params cleanly
@@ -123,6 +143,62 @@ const InboxPage = () => {
     () => new Map(emailInbox.accounts.map((a) => [a.id, a])),
     [emailInbox.accounts],
   );
+
+  const expiredGmailAccounts = useMemo(
+    () => emailInbox.accounts.filter((a) => needsGmailReconnect(a)),
+    [emailInbox.accounts],
+  );
+
+  const openScheduleTaskFromEmail = useCallback(
+    (email: InboxEmail, schedule?: ScheduleTaskFromEmailOptions) => {
+      const text = `${email.subject} ${email.snippet || ""}`.toLowerCase();
+      const inferredPriority: "critical" | "high" | "medium" | "low" =
+        /\b(p0|critical|blocker|outage|sev1)\b/.test(text)
+          ? "critical"
+          : /\b(urgent|asap|sla|escalation|deadline|p1)\b/.test(text)
+            ? "high"
+            : "medium";
+      setTaskFromEmail({
+        email,
+        dueDate: schedule?.dueDate,
+        dueTime: schedule?.dueTime,
+        priority: inferredPriority,
+      });
+    },
+    [],
+  );
+
+  const handleQuickConnectGmail = async () => {
+    setConnectingGmail(true);
+    try {
+      const res = await emailInbox.connectGmailOAuth(`${window.location.origin}/inbox`);
+      if (res.mode === "popup") {
+        toast.success("Gmail connected. Syncing your inbox…");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not connect Gmail");
+    } finally {
+      setConnectingGmail(false);
+    }
+  };
+
+  const handleReconnectGmailAccount = async (account: EmailAccount) => {
+    setReconnectingGmailId(account.id);
+    try {
+      const res = await emailInbox.connectGmailOAuth(
+        `${window.location.origin}/inbox`,
+        account.email_address,
+        { isReconnect: true },
+      );
+      if (res.mode === "popup") {
+        toast.success(`Reconnected ${account.email_address}. Syncing messages…`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not reconnect Gmail");
+    } finally {
+      setReconnectingGmailId(null);
+    }
+  };
 
   // Build chronologically sorted unified list matching Huly's NavigationClient merge pattern
   const items = useMemo<UnifiedInboxItem[]>(() => {
@@ -198,6 +274,15 @@ const InboxPage = () => {
     () => items.find((i) => itemKey(i) === selectedKey) ?? null,
     [items, selectedKey],
   );
+
+  const selectedEmailThreadMessages = useMemo(() => {
+    if (selectedItem?.kind !== "email" || !selectedItem.email.thread_id) return [];
+    return emailInbox.emails.filter(
+      (m) =>
+        m.account_id === selectedItem.email.account_id &&
+        m.thread_id === selectedItem.email.thread_id,
+    );
+  }, [selectedItem, emailInbox.emails]);
 
   // Auto-select first item on desktop when list changes and selection disappears
   useEffect(() => {
@@ -282,13 +367,13 @@ const InboxPage = () => {
           void emailInbox.toggleEmailStar(email.id, !email.is_starred);
         } else if (e.key === "t") {
           e.preventDefault();
-          setTaskFromEmail(email);
+          openScheduleTaskFromEmail(email);
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [inboxFilter.stream, items, selectedItem, emailInbox, handleSelectItem]);
+  }, [inboxFilter.stream, items, selectedItem, emailInbox, handleSelectItem, openScheduleTaskFromEmail]);
 
   if (inboxFilter.stream === "chat") {
     return <TeamChatPanel />;
@@ -312,6 +397,26 @@ const InboxPage = () => {
   const handleSyncAll = async () => {
     try {
       const res = await emailInbox.syncNow(inboxFilter.accountId);
+      const firstErr = res.accounts?.find((a) => a.error);
+      if (firstErr?.error) {
+        const failedAcc = accountById.get(firstErr.accountId);
+        if (
+          failedAcc &&
+          failedAcc.provider === "gmail_oauth" &&
+          (firstErr.errorCode === "GMAIL_REAUTH_REQUIRED" ||
+            isGmailReauthRequiredError(firstErr.error))
+        ) {
+          toast.error(firstErr.error, {
+            action: {
+              label: "Reconnect Gmail",
+              onClick: () => void handleReconnectGmailAccount(failedAcc),
+            },
+          });
+        } else {
+          toast.error(firstErr.error);
+        }
+        return;
+      }
       toast.success(
         res.synced > 0
           ? `Synced ${res.synced} new message${res.synced === 1 ? "" : "s"}`
@@ -522,6 +627,35 @@ const InboxPage = () => {
           </div>
         </div>
 
+        {/* Expired Gmail session banner (1-click synchronous reconnect) */}
+        {expiredGmailAccounts.length > 0 && (
+          <div
+            data-testid="inbox-gmail-reauth-banner"
+            className="px-3 py-2 border-b bg-warning/10 flex items-center justify-between gap-2 shrink-0"
+          >
+            <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-foreground">
+              <AlertCircle className="h-3.5 w-3.5 text-warning shrink-0" />
+              <span className="truncate">
+                Gmail session expired ({expiredGmailAccounts[0].email_address})
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              className="h-6 px-2 text-[11px] shrink-0 cursor-pointer"
+              data-testid="inbox-reconnect-gmail-btn"
+              disabled={reconnectingGmailId === expiredGmailAccounts[0].id}
+              onClick={() => void handleReconnectGmailAccount(expiredGmailAccounts[0])}
+            >
+              {reconnectingGmailId === expiredGmailAccounts[0].id ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                "Reconnect"
+              )}
+            </Button>
+          </div>
+        )}
+
         {/* Scrollable Huly InboxCard stream */}
         <div ref={listContainerRef} className="flex-1 overflow-y-auto divide-y divide-border/70">
           {emailInbox.loading ? (
@@ -546,10 +680,31 @@ const InboxPage = () => {
                 </p>
               </div>
               {emailInbox.accounts.length === 0 && (
-                <Button size="sm" className="h-8 text-xs" onClick={openConnectEmail}>
-                  <Plus className="h-3.5 w-3.5 mr-1" />
-                  Connect email account
-                </Button>
+                <div className="flex flex-col items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    className="h-8 text-xs cursor-pointer"
+                    data-testid="inbox-list-connect-gmail-btn"
+                    disabled={connectingGmail}
+                    onClick={() => void handleQuickConnectGmail()}
+                  >
+                    {connectingGmail ? (
+                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                    ) : (
+                      <span className="h-4 w-4 rounded-full bg-white flex items-center justify-center mr-1.5 shrink-0">
+                        <AiBrandIcon brand="google" size={11} />
+                      </span>
+                    )}
+                    Connect Gmail
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => openConnectEmail()}
+                    className="text-[11px] text-muted-foreground hover:text-foreground hover:underline cursor-pointer"
+                  >
+                    Or connect Outlook, Zoho, or IMAP
+                  </button>
+                </div>
               )}
             </div>
           ) : (
@@ -814,6 +969,7 @@ const InboxPage = () => {
             key={selectedItem.email.id}
             email={selectedItem.email}
             account={accountById.get(selectedItem.email.account_id)}
+            threadMessages={selectedEmailThreadMessages}
             onBack={() => setMobileShowDetail(false)}
             onToggleRead={(e) => emailInbox.markEmailRead(e.id, !e.is_read)}
             onToggleStar={(e) => emailInbox.toggleEmailStar(e.id, !e.is_starred)}
@@ -821,8 +977,9 @@ const InboxPage = () => {
               await emailInbox.archiveEmail(e.id, !e.is_archived);
               toast.success(e.is_archived ? "Moved to Inbox" : "Archived");
             }}
-            onCreateTaskFromEmail={(e) => setTaskFromEmail(e)}
-            onSendReply={(e, body) => emailInbox.replyToEmail(e, body)}
+            onCreateTaskFromEmail={openScheduleTaskFromEmail}
+            onSendReply={(e, body, options) => emailInbox.replyToEmail(e, body, options)}
+            onReconnectGmail={handleReconnectGmailAccount}
           />
         ) : selectedItem?.kind === "notification" ? (
           <div className="flex flex-1 flex-col min-h-0">
@@ -895,9 +1052,32 @@ const InboxPage = () => {
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 flex-wrap">
-                <Button size="sm" onClick={() => openConnectEmail()}>
+                {emailInbox.accounts.length === 0 && (
+                  <Button
+                    size="sm"
+                    className="cursor-pointer"
+                    data-testid="inbox-quick-connect-gmail-btn"
+                    disabled={connectingGmail}
+                    onClick={() => void handleQuickConnectGmail()}
+                  >
+                    {connectingGmail ? (
+                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                    ) : (
+                      <span className="h-4 w-4 rounded-full bg-white flex items-center justify-center mr-1.5 shrink-0">
+                        <AiBrandIcon brand="google" size={11} />
+                      </span>
+                    )}
+                    Connect Gmail
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant={emailInbox.accounts.length === 0 ? "outline" : "default"}
+                  className="cursor-pointer"
+                  onClick={() => openConnectEmail()}
+                >
                   <Plus className="h-3.5 w-3.5 mr-1.5" />
-                  Connect email account
+                  {emailInbox.accounts.length === 0 ? "Other email" : "Connect email account"}
                 </Button>
                 {emailInbox.backendMode === "local_preview" && emailInbox.accounts.length === 0 && (
                   <Button
@@ -920,16 +1100,25 @@ const InboxPage = () => {
 
       {taskFromEmail && (
         <CreateTaskModal
-          initialTitle={taskFromEmail.subject}
+          initialTitle={taskFromEmail.email.subject}
           initialDescription={[
-            `From: ${taskFromEmail.sender_name ? `${taskFromEmail.sender_name} <${taskFromEmail.sender_email}>` : taskFromEmail.sender_email}`,
+            `Scheduled from email`,
+            `From: ${
+              taskFromEmail.email.sender_name
+                ? `${taskFromEmail.email.sender_name} <${taskFromEmail.email.sender_email}>`
+                : taskFromEmail.email.sender_email
+            }`,
             "",
-            (taskFromEmail.body_text || taskFromEmail.snippet || "").slice(0, 1200),
+            (taskFromEmail.email.body_text || taskFromEmail.email.snippet || "").slice(0, 1200),
           ].join("\n")}
+          initialDueDate={taskFromEmail.dueDate}
+          initialDueTime={taskFromEmail.dueTime}
+          initialPriority={taskFromEmail.priority}
+          initialAssignees={user?.id ? [user.id] : undefined}
           onClose={() => setTaskFromEmail(null)}
           onCreated={(createdTaskId) => {
             if (createdTaskId) {
-              void emailInbox.linkEmailToTask(taskFromEmail.id, createdTaskId);
+              void emailInbox.linkEmailToTask(taskFromEmail.email.id, createdTaskId);
             }
             setTaskFromEmail(null);
           }}

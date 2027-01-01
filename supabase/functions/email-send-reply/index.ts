@@ -2,6 +2,8 @@ import {
   corsHeaders,
   decryptToken,
   encryptToken,
+  GMAIL_REAUTH_CODE,
+  GmailReauthError,
   json,
   refreshAccessToken,
   requireUser,
@@ -53,18 +55,29 @@ function encodeMimeSubject(raw: string): string {
 async function ensureGmailAccessToken(
   admin: ReturnType<typeof import("../_shared/google-oauth.ts").adminClient>,
   account: Record<string, unknown>,
+  forceRefresh = false,
 ): Promise<string> {
   let accessToken = await decryptToken(account.access_token_ciphertext as string | null);
   const refreshToken = await decryptToken(account.refresh_token_ciphertext as string | null);
   const expiresAt = account.expires_at ? new Date(String(account.expires_at)).getTime() : 0;
 
-  if (!accessToken || expiresAt < Date.now() + 60_000) {
+  if (forceRefresh || !accessToken || expiresAt < Date.now() + 60_000) {
     if (!refreshToken) {
-      throw new Error("Gmail session expired. Reconnect Gmail in 1 click to send messages.");
+      throw new GmailReauthError(
+        "Gmail session expired. Click Reconnect Gmail to refresh access and send messages.",
+      );
     }
-    const refreshed = await refreshAccessToken(refreshToken);
+    let refreshed: { access_token: string; expires_in?: number; scope?: string };
+    try {
+      refreshed = await refreshAccessToken(refreshToken);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "refresh failed";
+      throw new GmailReauthError(
+        `Gmail authorization expired (${detail}). Click Reconnect Gmail to send messages.`,
+      );
+    }
     accessToken = refreshed.access_token;
-    await admin
+    const { error: updateErr } = await admin
       .from("user_email_accounts")
       .update({
         access_token_ciphertext: await encryptToken(refreshed.access_token),
@@ -73,6 +86,7 @@ async function ensureGmailAccessToken(
           : null,
       })
       .eq("id", account.id);
+    if (updateErr) throw updateErr;
   }
   return accessToken;
 }
@@ -122,33 +136,88 @@ async function sendViaAccount(
   const fromHeader = sanitizeHeaderEmail(account.email_address, "sender");
 
   if (account.provider === "gmail_oauth") {
-    const accessToken = await ensureGmailAccessToken(admin, account);
+    let accessToken = await ensureGmailAccessToken(admin, account, false);
+
+    // Fetch original RFC 5322 Message-ID / References / Reply-To headers when replying so
+    // Gmail threads the reply natively on BOTH sender and recipient sides.
+    let inReplyToHeader: string | null = null;
+    let referencesHeader: string | null = null;
+    if (params.replyToProviderMessageId) {
+      try {
+        const metaRes = await fetch(
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+            params.replyToProviderMessageId,
+          )}?format=metadata&metadataHeaders=Message-ID&metadataHeaders=References`,
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+        );
+        if (metaRes.ok) {
+          const metaBody = await metaRes.json().catch(() => ({}));
+          const hdrs = Array.isArray(metaBody?.payload?.headers)
+            ? (metaBody.payload.headers as Array<{ name?: string; value?: string }>)
+            : [];
+          const findHdr = (name: string) =>
+            hdrs
+              .find((h) => h.name?.toLowerCase() === name.toLowerCase())
+              ?.value?.replace(/[\r\n\0]+/g, " ")
+              .trim() || null;
+          const origMsgId = findHdr("Message-ID");
+          const origRefs = findHdr("References");
+          if (origMsgId) {
+            inReplyToHeader = origMsgId;
+            referencesHeader = origRefs ? `${origRefs} ${origMsgId}` : origMsgId;
+          }
+        }
+      } catch {
+        /* non-fatal; Gmail still groups by threadId */
+      }
+    }
+
     const rawMime = [
       `From: ${fromHeader}`,
       `To: ${params.to.join(", ")}`,
       ...(params.cc.length > 0 ? [`Cc: ${params.cc.join(", ")}`] : []),
       `Subject: ${encodeMimeSubject(params.subject)}`,
+      ...(inReplyToHeader ? [`In-Reply-To: ${inReplyToHeader}`] : []),
+      ...(referencesHeader ? [`References: ${referencesHeader}`] : []),
       'Content-Type: text/plain; charset="UTF-8"',
       "MIME-Version: 1.0",
       "",
       params.body,
     ].join("\r\n");
 
-    const sendRes = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        raw: encodeBase64UrlUtf8(rawMime),
-        ...(params.threadId ? { threadId: params.threadId } : {}),
-      }),
-    });
+    const postSend = (token: string) =>
+      fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          raw: encodeBase64UrlUtf8(rawMime),
+          ...(params.threadId ? { threadId: params.threadId } : {}),
+        }),
+      });
+
+    let sendRes = await postSend(accessToken);
+    if (sendRes.status === 401) {
+      accessToken = await ensureGmailAccessToken(admin, account, true);
+      sendRes = await postSend(accessToken);
+    }
 
     const sendBody = await sendRes.json().catch(() => ({}));
+    if (sendRes.status === 401) {
+      throw new GmailReauthError(
+        "Gmail session expired. Click Reconnect Gmail to refresh access and send messages.",
+      );
+    }
     if (!sendRes.ok) {
-      throw new Error(sendBody?.error?.message || "Failed to send message via Gmail");
+      const errMsg = String(sendBody?.error?.message || "Failed to send message via Gmail");
+      if (sendRes.status === 403 && /insufficient|scope|permission/i.test(errMsg)) {
+        throw new GmailReauthError(
+          "Gmail send permission was not granted. Click Reconnect Gmail and allow send permissions.",
+        );
+      }
+      throw new Error(errMsg);
     }
     return {
       sentId: String(sendBody.id || crypto.randomUUID()),
@@ -339,10 +408,27 @@ Deno.serve(async (req) => {
     const rawSubject = String(original.subject || "(No subject)").replace(/[\r\n\0]+/g, " ").trim();
     const subject = rawSubject.toLowerCase().startsWith("re:") ? rawSubject : `Re: ${rawSubject}`;
     const toEmail = sanitizeHeaderEmail(original.sender_email, "recipient");
+    const ownEmail = String(account.email_address || "").trim().toLowerCase();
+
+    // Support optional Reply All + explicit Cc recipients directly from the app composer.
+    const ccSet = new Set<string>(parseEmailList(body?.cc, "cc").map((e) => e.toLowerCase()));
+    if (body?.replyAll === true) {
+      const origParticipants = [
+        ...(Array.isArray(original.to_addresses) ? original.to_addresses : []),
+        ...(Array.isArray(original.cc_addresses) ? original.cc_addresses : []),
+      ];
+      for (const p of origParticipants) {
+        const addr = String((p as { email?: string })?.email || "").trim().toLowerCase();
+        if (addr && addr !== ownEmail && addr !== toEmail.toLowerCase() && SAFE_EMAIL_RE.test(addr)) {
+          ccSet.add(addr);
+        }
+      }
+    }
+    const ccList = Array.from(ccSet);
 
     const { sentId, threadId } = await sendViaAccount(admin, account, {
       to: [toEmail],
-      cc: [],
+      cc: ccList,
       subject,
       body: replyBody,
       threadId: original.thread_id || null,
@@ -363,7 +449,7 @@ Deno.serve(async (req) => {
           sender_name: account.display_name || account.email_address,
           sender_email: account.email_address,
           to_addresses: [{ name: original.sender_name, email: original.sender_email }],
-          cc_addresses: [],
+          cc_addresses: ccList.map((email) => ({ name: null, email })),
           snippet: replyBody.slice(0, 220),
           body_text: replyBody,
           body_html: null,
@@ -383,6 +469,9 @@ Deno.serve(async (req) => {
 
     return json({ sent: true, id: sentId, email: saved });
   } catch (err) {
+    if (err instanceof GmailReauthError) {
+      return json({ error: err.message, errorCode: GMAIL_REAUTH_CODE }, 400);
+    }
     const message = err instanceof Error ? err.message : "Failed to send email";
     const status = message.includes("auth") || message.includes("authenticated") ? 401 : 500;
     return json({ error: message }, status);
