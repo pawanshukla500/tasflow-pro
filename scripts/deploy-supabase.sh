@@ -114,7 +114,8 @@ if [[ -n "${SUPABASE_DB_PASSWORD:-}" ]]; then
     for mig in \
       "20261231120000_email_inbox_and_accounts.sql" \
       "20261231140000_huly_tracker_and_mcp_oauth.sql" \
-      "20270101120000_universal_mail_providers_and_rules.sql"; do
+      "20270101120000_universal_mail_providers_and_rules.sql" \
+      "20270101140000_reconcile_mcp_oauth_schema.sql"; do
       if [[ -f "$REPO_DIR/supabase/migrations/$mig" ]]; then
         echo "  - Applying $mig via db query..."
         $SUPABASE_CLI db query --db-url "$SUPABASE_DB_URL" -f "$REPO_DIR/supabase/migrations/$mig" \

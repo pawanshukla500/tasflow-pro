@@ -23,7 +23,12 @@ function oauthWellKnownDevPlugin(appUrl: string, supabaseUrl: string): Plugin {
           pathname === "/.well-known/oauth-protected-resource/mcp"
         ) {
           templateName = "oauth-protected-resource.json.template";
-        } else if (pathname === "/.well-known/oauth-authorization-server") {
+        } else if (
+          pathname === "/.well-known/oauth-authorization-server" ||
+          pathname === "/.well-known/oauth-authorization-server/mcp" ||
+          pathname === "/.well-known/openid-configuration" ||
+          pathname === "/.well-known/openid-configuration/mcp"
+        ) {
           templateName = "oauth-authorization-server.json.template";
         }
         if (!templateName) return next();

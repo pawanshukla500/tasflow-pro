@@ -187,17 +187,14 @@ async function dispatch(msg: JsonRpcMessage, ctx: ToolContext): Promise<object |
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
-  // Streamable HTTP also defines GET (server->client stream); we are stateless.
-  if (req.method === "GET") {
-    return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
-  }
-  if (req.method !== "POST") {
+  if (req.method !== "POST" && req.method !== "GET") {
     return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
   }
 
-  // Authenticate either an OAuth 2.1 token (ChatGPT / Claude / Grok) or a PAT
-  // (Cursor / Claude Code / Antigravity / Codex). On 401 return RFC 9728
-  // WWW-Authenticate resource_metadata so OAuth MCP clients auto-discover login.
+  // Authenticate either an OAuth 2.1 token (ChatGPT / Claude / Grok / Bots) or a PAT
+  // (Cursor / Claude Code / Antigravity / Codex). Check auth BEFORE returning 405 for GET
+  // so OAuth MCP clients probing GET or POST without credentials ALWAYS receive RFC 9728
+  // 401 + WWW-Authenticate resource_metadata discovery.
   const authHeader = req.headers.get("Authorization") || "";
   const rawToken = authHeader.replace(/^Bearer\s+/i, "").trim();
   const oauthChallenge = `Bearer resource_metadata="${RESOURCE_METADATA_URL}", scope="tasks:read tasks:write projects:read projects:write inbox:read inbox:write workflows:read workflows:write"`;
@@ -206,6 +203,11 @@ Deno.serve(async (req) => {
     return jsonResponse(rpcError(null, -32001, "Missing access token"), 401, {
       "WWW-Authenticate": oauthChallenge,
     });
+  }
+
+  // Streamable HTTP also defines GET (server->client SSE stream); authenticated GET returns 405 since we are stateless.
+  if (req.method === "GET") {
+    return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
   }
 
   let ctx: ToolContext;
