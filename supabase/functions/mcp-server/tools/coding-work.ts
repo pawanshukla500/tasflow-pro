@@ -8,6 +8,17 @@ import {
   requiredLabel,
   taskDeepLink,
 } from "./assign.ts";
+import {
+  allowedStatusesForTask,
+  assertCanViewTask,
+  canEditTaskMetadata,
+  canViewProject,
+  fetchAccessibleTaskProjectIds,
+  fetchTaskForRbac,
+  isTaskAssignee,
+  resolveProjectDepartmentId,
+  resolveTaskDepartmentId,
+} from "./rbac.ts";
 
 const PRIORITIES = ["low", "medium", "high", "urgent"];
 
@@ -24,22 +35,42 @@ async function findOrCreateProject(
   name: string,
   description?: string,
 ) {
-  const { client, userId, organizationId } = ctx;
-  const { data: existing, error: findErr } = await client
+  const { client, userId, organizationId, access } = ctx;
+  const orgId = organizationId ?? access.organizationId ?? null;
+  const accessibleTaskProjectIds = await fetchAccessibleTaskProjectIds(client, access);
+
+  let q = client
     .from("projects")
-    .select("id, name, description, status")
+    .select("id, name, description, status, organization_id, department_id, created_by, lead_id")
     .eq("status", "active")
     .ilike("name", escapeIlikeExact(name))
-    .limit(1)
-    .maybeSingle();
-  if (findErr) throw new Error(findErr.message);
-  if (existing) return { project: existing, created: false };
+    .limit(10);
+  if (orgId) q = q.eq("organization_id", orgId);
 
-  const { data: profile } = await client
-    .from("profiles")
-    .select("department_id")
-    .eq("id", userId)
-    .maybeSingle();
+  const { data: candidates, error: findErr } = await q;
+  if (findErr) throw new Error(findErr.message);
+
+  const visibleMatch = (candidates || []).find((p) =>
+    canViewProject(access, p, accessibleTaskProjectIds),
+  );
+  if (visibleMatch) {
+    return {
+      project: {
+        id: visibleMatch.id,
+        name: visibleMatch.name,
+        description: visibleMatch.description,
+        status: visibleMatch.status,
+      },
+      created: false,
+    };
+  }
+
+  // Only create a new project in the caller's allowed department scope.
+  // For Team Members, the created coding project has created_by = userId & department_id = ownDepartmentId,
+  // so it remains private to them (plus their Department Manager & Admin/MD).
+  const departmentId = access.isMember
+    ? (access.ownDepartmentId ?? null)
+    : resolveProjectDepartmentId(access, null);
 
   const { data, error } = await client
     .from("projects")
@@ -48,9 +79,9 @@ async function findOrCreateProject(
       description: description || null,
       icon: "💻",
       color: "#0D9488",
-      department_id: profile?.department_id ?? null,
+      department_id: departmentId,
       default_view: "board",
-      organization_id: organizationId,
+      organization_id: organizationId ?? access.organizationId,
       created_by: userId,
     })
     .select("id, name, description, status")
@@ -106,7 +137,7 @@ type ExistingTask = {
 };
 
 async function findExistingTask(
-  client: ToolContext["client"],
+  ctx: ToolContext,
   opts: {
     userId: string;
     projectId: string;
@@ -115,7 +146,17 @@ async function findExistingTask(
     includeDone: boolean;
   },
 ): Promise<ExistingTask | null> {
+  const { client, access } = ctx;
+
   if (opts.taskId) {
+    const rbacTask = await fetchTaskForRbac(client, opts.taskId);
+    assertCanViewTask(access, rbacTask);
+    if (
+      !rbacTask ||
+      (!canEditTaskMetadata(access, rbacTask) && !isTaskAssignee(rbacTask, opts.userId))
+    ) {
+      throw new Error("Task not found or not editable under your role.");
+    }
     const { data, error } = await client
       .from("tasks")
       .select("id, title, status, description, project_id")
@@ -136,7 +177,6 @@ async function findExistingTask(
   if (!opts.includeDone) q = q.neq("status", "done");
   const { data, error } = await q.maybeSingle();
   if (error) {
-    // Older PostgREST embeds can fail the inner join; fall back to assignee ids.
     if (!/could not find|does not exist|PGRST200|relationship/i.test(error.message)) {
       throw new Error(error.message);
     }
@@ -174,7 +214,7 @@ export const codingWorkTools: McpTool[] = [
   {
     name: "sync_coding_work",
     description:
-      "Call this when you start or continue coding. Finds or creates a TaskFlow project by name, then finds or creates a task assigned to the connected user on that project. Pass progress_note (and optional task_id) on later calls so the same task stays updated. Defaults status to in_progress. Use status=done or complete_task when finished.",
+      "Call this when you start or continue coding. Finds or creates a role-scoped TaskFlow project by name, then finds or creates a task assigned to the connected user on that project. Pass progress_note (and optional task_id) on later calls so the same task stays updated.",
     inputSchema: objectSchema(
       {
         project_name: {
@@ -209,7 +249,7 @@ export const codingWorkTools: McpTool[] = [
       ["project_name", "task_title"],
     ),
     handler: async (ctx, args) => {
-      const { client, userId, organizationId } = ctx;
+      const { client, userId, organizationId, access } = ctx;
       const projectName = requiredLabel(args.project_name, "project_name");
       const taskTitle = requiredLabel(args.task_title, "task_title");
       const status = normalizeCodingStatus(args.status);
@@ -226,7 +266,7 @@ export const codingWorkTools: McpTool[] = [
         descriptionArg || undefined,
       );
 
-      const existingTask = await findExistingTask(client, {
+      const existingTask = await findExistingTask(ctx, {
         userId,
         projectId: project.id,
         taskTitle,
@@ -243,12 +283,25 @@ export const codingWorkTools: McpTool[] = [
       );
 
       if (existingTask) {
-        const patch: Record<string, unknown> = { status, project_id: project.id };
-        if (taskTitle && taskTitle !== existingTask.title) patch.title = taskTitle;
-        if (writeup != null) patch.description = writeup;
-        if (priority) patch.priority = priority;
-        if (status === "done") patch.completed_at = now.toISOString();
+        const rbacTask = await fetchTaskForRbac(client, existingTask.id);
+        if (!rbacTask) {
+          throw new Error("Task not found or not accessible under your role.");
+        }
+        assertCanViewTask(access, rbacTask);
+        const canEditMeta = canEditTaskMetadata(access, rbacTask);
+        const allowed = allowedStatusesForTask(access, rbacTask);
+        const safeStatus = allowed.includes(status) ? status : existingTask.status;
+
+        const patch: Record<string, unknown> = { status: safeStatus };
+        if (canEditMeta) {
+          patch.project_id = project.id;
+          if (taskTitle && taskTitle !== existingTask.title) patch.title = taskTitle;
+          if (writeup != null) patch.description = writeup;
+          if (priority) patch.priority = priority;
+        }
+        if (safeStatus === "done") patch.completed_at = now.toISOString();
         else if (existingTask.status === "done") patch.completed_at = null;
+
         const { data: updated, error: uErr } = await client
           .from("tasks")
           .update(patch)
@@ -268,18 +321,14 @@ export const codingWorkTools: McpTool[] = [
         };
       }
 
-      const { data: profile } = await client
-        .from("profiles")
-        .select("department_id, organization_id")
-        .eq("id", userId)
-        .maybeSingle();
-      const orgId = profile?.organization_id ?? organizationId ?? null;
+      const orgId = organizationId ?? access.organizationId ?? null;
+      const departmentId = resolveTaskDepartmentId(access, null, access.ownDepartmentId);
       const insertRow: Record<string, unknown> = {
         title: taskTitle,
         description: writeup,
         status,
         priority: priority || "medium",
-        department_id: profile?.department_id ?? null,
+        department_id: departmentId,
         organization_id: orgId,
         created_by: userId,
         project_id: project.id,

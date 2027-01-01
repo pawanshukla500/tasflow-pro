@@ -1,44 +1,65 @@
 import { type McpTool, objectSchema, permissionError } from "./types.ts";
+import {
+  assertDepartmentInScope,
+  canManageGoal,
+  canViewGoal,
+  canViewPerformanceRecord,
+} from "./rbac.ts";
 
 const PRIORITIES = ["low", "medium", "high", "urgent"];
 
-// Goals (org goals, dept-scoped writes) + KRAs/KPIs (your own).
+// Goals (org/dept goals with RBAC-scoped reads & manager/admin writes) + KRAs/KPIs.
 
 export const goalTools: McpTool[] = [
   {
     name: "list_goals",
-    description: "List goals visible to the current user. Optional filters by status or department.",
+    description:
+      "List goals visible under your role (Admin/MD/HR: all org goals; Department Manager: managed department(s) & org-wide goals; Team Member: own department/created goals read-only).",
     inputSchema: objectSchema({
       status: { type: "string", description: "Filter by status (e.g. active, completed, at_risk)." },
-      department_id: { type: "string", description: "Filter by department UUID." },
+      department_id: {
+        type: "string",
+        description: "Filter by department UUID (must be within your role scope).",
+      },
     }),
-    handler: async ({ client }, args) => {
+    handler: async ({ client, access }, args) => {
+      const requestedDept = args.department_id ? String(args.department_id).trim() : null;
+      if (requestedDept) {
+        assertDepartmentInScope(access, requestedDept, "list goals in this department");
+      }
+
       let q = client
         .from("goals")
-        .select("id, title, description, category, status, priority, current_value, target_value, unit, deadline, department_id, created_at")
+        .select("id, title, description, category, status, priority, current_value, target_value, unit, deadline, department_id, created_by, created_at")
         .order("created_at", { ascending: false });
       if (args.status) q = q.eq("status", String(args.status));
-      if (args.department_id) q = q.eq("department_id", String(args.department_id));
+      if (requestedDept) q = q.eq("department_id", requestedDept);
       const { data, error } = await q;
       if (error) throw new Error(error.message);
-      return data || [];
+      return (data || []).filter((g) => canViewGoal(access, g));
     },
   },
   {
     name: "get_goal",
-    description: "Get a single goal by id.",
+    description: "Get a single goal by id (strictly verified against your role).",
     inputSchema: objectSchema({ goal_id: { type: "string" } }, ["goal_id"]),
-    handler: async ({ client }, args) => {
-      const { data, error } = await client.from("goals").select("*").eq("id", String(args.goal_id)).maybeSingle();
+    handler: async ({ client, access }, args) => {
+      const { data, error } = await client
+        .from("goals")
+        .select("*")
+        .eq("id", String(args.goal_id))
+        .maybeSingle();
       if (error) throw new Error(error.message);
-      if (!data) throw new Error("Goal not found or not accessible");
+      if (!data || !canViewGoal(access, data)) {
+        throw new Error("Goal not found or not accessible under your role.");
+      }
       return data;
     },
   },
   {
     name: "create_goal",
     description:
-      "Create a goal. Requires admin/MD, or a department manager creating in a department they manage (defaults to your own department).",
+      "Create a goal. Requires Admin/Managing Director, or a Department Manager creating in a department they manage.",
     inputSchema: objectSchema(
       {
         title: { type: "string" },
@@ -49,14 +70,30 @@ export const goalTools: McpTool[] = [
         unit: { type: "string", description: "e.g. %, tasks, ₹. Default '%'." },
         priority: { type: "string", enum: PRIORITIES, description: "Default 'medium'." },
         deadline: { type: "string", description: "ISO date (YYYY-MM-DD)." },
-        department_id: { type: "string", description: "Department UUID. Defaults to your own department." },
+        department_id: { type: "string", description: "Department UUID. Defaults to your managed department." },
       },
       ["title"],
     ),
-    handler: async ({ client, userId }, args) => {
-      const { data: profile } = await client
-        .from("profiles").select("department_id").eq("id", userId).maybeSingle();
-      const departmentId = args.department_id ? String(args.department_id) : (profile?.department_id ?? null);
+    handler: async ({ client, userId, access }, args) => {
+      if (!access.capabilities.manage_goals) {
+        throw new Error(
+          "Access denied: Creating goals requires Admin/Managing Director or Department Manager role.",
+        );
+      }
+
+      const requestedDept = args.department_id ? String(args.department_id).trim() : null;
+      const departmentId = requestedDept
+        ? requestedDept
+        : access.isManager
+          ? (access.departmentIds?.[0] ?? access.ownDepartmentId ?? null)
+          : access.ownDepartmentId ?? null;
+
+      if (!canManageGoal(access, departmentId)) {
+        throw new Error(
+          "Access denied: Department Managers can only create goals in departments they manage.",
+        );
+      }
+
       const { data, error } = await client
         .from("goals")
         .insert({
@@ -83,7 +120,8 @@ export const goalTools: McpTool[] = [
   },
   {
     name: "update_goal",
-    description: "Update fields on a goal (title, description, status, priority, target_value, deadline).",
+    description:
+      "Update fields on a goal. Requires Admin/Managing Director, or Department Manager of the goal's department.",
     inputSchema: objectSchema(
       {
         goal_id: { type: "string" },
@@ -96,7 +134,20 @@ export const goalTools: McpTool[] = [
       },
       ["goal_id"],
     ),
-    handler: async ({ client, userId }, args) => {
+    handler: async ({ client, userId, access }, args) => {
+      const goalId = String(args.goal_id);
+      const { data: existing, error: fetchErr } = await client
+        .from("goals")
+        .select("id, department_id, created_by")
+        .eq("id", goalId)
+        .maybeSingle();
+      if (fetchErr) throw new Error(fetchErr.message);
+      if (!existing || !canManageGoal(access, existing.department_id)) {
+        throw new Error(
+          "Access denied: Only Admins/Managing Directors or the Department Manager of this goal's department can update it.",
+        );
+      }
+
       const patch: Record<string, unknown> = { updated_by: userId };
       if (args.title !== undefined) patch.title = String(args.title);
       if (args.description !== undefined) patch.description = String(args.description) || null;
@@ -105,7 +156,7 @@ export const goalTools: McpTool[] = [
       if (args.target_value !== undefined) patch.target_value = Number(args.target_value);
       if (args.deadline !== undefined) patch.deadline = String(args.deadline) || null;
       const { data, error } = await client
-        .from("goals").update(patch).eq("id", String(args.goal_id)).select("*").maybeSingle();
+        .from("goals").update(patch).eq("id", goalId).select("*").maybeSingle();
       if (error) throw new Error(error.message);
       if (!data) throw new Error("Goal not found or not allowed to update");
       return data;
@@ -113,16 +164,30 @@ export const goalTools: McpTool[] = [
   },
   {
     name: "update_goal_progress",
-    description: "Set a goal's current progress value.",
+    description:
+      "Set a goal's current progress value. Requires Admin/Managing Director or Department Manager of the goal's department.",
     inputSchema: objectSchema(
       { goal_id: { type: "string" }, current_value: { type: "number" } },
       ["goal_id", "current_value"],
     ),
-    handler: async ({ client, userId }, args) => {
+    handler: async ({ client, userId, access }, args) => {
+      const goalId = String(args.goal_id);
+      const { data: existing, error: fetchErr } = await client
+        .from("goals")
+        .select("id, department_id")
+        .eq("id", goalId)
+        .maybeSingle();
+      if (fetchErr) throw new Error(fetchErr.message);
+      if (!existing || !canManageGoal(access, existing.department_id)) {
+        throw new Error(
+          "Access denied: Only Admins/Managing Directors or the Department Manager of this goal's department can update progress.",
+        );
+      }
+
       const { data, error } = await client
         .from("goals")
         .update({ current_value: Number(args.current_value), updated_by: userId })
-        .eq("id", String(args.goal_id))
+        .eq("id", goalId)
         .select("id, title, current_value, target_value, unit")
         .maybeSingle();
       if (error) throw new Error(error.message);
@@ -132,43 +197,67 @@ export const goalTools: McpTool[] = [
   },
   {
     name: "list_kras",
-    description: "List Key Result Areas (KRAs) the current user can see.",
+    description:
+      "List Key Result Areas (KRAs) visible under your role (Admin/MD/HR: all org; Department Manager: managed department team + self; Team Member: ONLY your own KRAs).",
     inputSchema: objectSchema({}),
-    handler: async ({ client }) => {
-      const { data, error } = await client
-        .from("kras").select("id, title, description, period, status, weight, target_date, user_id")
+    handler: async ({ client, userId, access }) => {
+      let q = client
+        .from("kras")
+        .select("id, title, description, period, status, weight, target_date, user_id")
         .order("created_at", { ascending: false });
+      if (access.isMember) {
+        q = q.eq("user_id", userId);
+      }
+      const { data, error } = await q;
       if (error) throw new Error(error.message);
-      return data || [];
+      return (data || []).filter((row) => canViewPerformanceRecord(access, row.user_id));
     },
   },
   {
     name: "list_kpis",
-    description: "List KPIs the current user can see.",
+    description:
+      "List KPIs visible under your role (Admin/MD/HR: all org; Department Manager: managed department team + self; Team Member: ONLY your own KPIs).",
     inputSchema: objectSchema({
       kra_id: { type: "string", description: "Optional: only KPIs under this KRA." },
     }),
-    handler: async ({ client }, args) => {
+    handler: async ({ client, userId, access }, args) => {
       let q = client
-        .from("kpis").select("id, title, metric, period, status, current_value, target_value, unit, kra_id, user_id")
+        .from("kpis")
+        .select("id, title, metric, period, status, current_value, target_value, unit, kra_id, user_id")
         .order("created_at", { ascending: false });
       if (args.kra_id) q = q.eq("kra_id", String(args.kra_id));
+      if (access.isMember) {
+        q = q.eq("user_id", userId);
+      }
       const { data, error } = await q;
       if (error) throw new Error(error.message);
-      return data || [];
+      return (data || []).filter((row) => canViewPerformanceRecord(access, row.user_id));
     },
   },
   {
     name: "delete_goal",
-    description: "Delete a goal. Requires admin/MD, or a manager of the goal's department.",
+    description: "Delete a goal. Requires Admin/MD, or a Department Manager of the goal's department.",
     inputSchema: objectSchema({ goal_id: { type: "string" } }, ["goal_id"]),
-    handler: async ({ client }, args) => {
-      const { error } = await client.from("goals").delete().eq("id", String(args.goal_id));
+    handler: async ({ client, access }, args) => {
+      const goalId = String(args.goal_id);
+      const { data: existing, error: fetchErr } = await client
+        .from("goals")
+        .select("id, department_id")
+        .eq("id", goalId)
+        .maybeSingle();
+      if (fetchErr) throw new Error(fetchErr.message);
+      if (!existing || !canManageGoal(access, existing.department_id)) {
+        throw new Error(
+          "Access denied: Only Admins/Managing Directors or the Department Manager of this goal's department can delete it.",
+        );
+      }
+
+      const { error } = await client.from("goals").delete().eq("id", goalId);
       if (error) throw permissionError(error, "delete this goal");
-      return { deleted: true, goal_id: args.goal_id };
+      return { deleted: true, goal_id: goalId };
     },
   },
-  // ── KRAs (your own; RLS: user_id = auth.uid()) ──────────────────────────────
+  // ── KRAs (your own; user_id = caller) ─────────────────────────────────────
   {
     name: "create_kra",
     description: "Create a Key Result Area (KRA) for yourself.",
@@ -201,7 +290,7 @@ export const goalTools: McpTool[] = [
   },
   {
     name: "update_kra",
-    description: "Update one of your KRAs.",
+    description: "Update one of your own KRAs.",
     inputSchema: objectSchema(
       {
         kra_id: { type: "string" },
@@ -213,7 +302,7 @@ export const goalTools: McpTool[] = [
       },
       ["kra_id"],
     ),
-    handler: async ({ client }, args) => {
+    handler: async ({ client, userId }, args) => {
       const patch: Record<string, unknown> = {};
       if (args.title !== undefined) patch.title = String(args.title);
       if (args.description !== undefined) patch.description = String(args.description) || null;
@@ -221,7 +310,12 @@ export const goalTools: McpTool[] = [
       if (args.weight !== undefined) patch.weight = Number(args.weight);
       if (args.target_date !== undefined) patch.target_date = String(args.target_date) || null;
       const { data, error } = await client
-        .from("kras").update(patch).eq("id", String(args.kra_id)).select("*").maybeSingle();
+        .from("kras")
+        .update(patch)
+        .eq("id", String(args.kra_id))
+        .eq("user_id", userId)
+        .select("*")
+        .maybeSingle();
       if (error) throw permissionError(error, "update this KRA");
       if (!data) throw new Error("KRA not found or not yours");
       return data;
@@ -229,18 +323,24 @@ export const goalTools: McpTool[] = [
   },
   {
     name: "delete_kra",
-    description: "Delete one of your KRAs.",
+    description: "Delete one of your own KRAs.",
     inputSchema: objectSchema({ kra_id: { type: "string" } }, ["kra_id"]),
-    handler: async ({ client }, args) => {
-      const { error } = await client.from("kras").delete().eq("id", String(args.kra_id));
+    handler: async ({ client, userId }, args) => {
+      const { data, error } = await client
+        .from("kras")
+        .delete()
+        .eq("id", String(args.kra_id))
+        .eq("user_id", userId)
+        .select("id");
       if (error) throw permissionError(error, "delete this KRA");
+      if (!data || data.length === 0) throw new Error("KRA not found or not yours");
       return { deleted: true, kra_id: args.kra_id };
     },
   },
-  // ── KPIs (your own; RLS: user_id = auth.uid()) ──────────────────────────────
+  // ── KPIs (your own; user_id = caller) ─────────────────────────────────────
   {
     name: "create_kpi",
-    description: "Create a KPI for yourself, optionally linked to a KRA.",
+    description: "Create a KPI for yourself, optionally linked to one of your KRAs.",
     inputSchema: objectSchema(
       {
         title: { type: "string" },
@@ -274,7 +374,7 @@ export const goalTools: McpTool[] = [
   },
   {
     name: "update_kpi",
-    description: "Update one of your KPIs (e.g. progress via current_value).",
+    description: "Update one of your own KPIs (e.g. progress via current_value).",
     inputSchema: objectSchema(
       {
         kpi_id: { type: "string" },
@@ -287,7 +387,7 @@ export const goalTools: McpTool[] = [
       },
       ["kpi_id"],
     ),
-    handler: async ({ client }, args) => {
+    handler: async ({ client, userId }, args) => {
       const patch: Record<string, unknown> = {};
       if (args.title !== undefined) patch.title = String(args.title);
       if (args.metric !== undefined) patch.metric = String(args.metric) || null;
@@ -296,7 +396,12 @@ export const goalTools: McpTool[] = [
       if (args.target_value !== undefined) patch.target_value = Number(args.target_value);
       if (args.unit !== undefined) patch.unit = String(args.unit) || null;
       const { data, error } = await client
-        .from("kpis").update(patch).eq("id", String(args.kpi_id)).select("*").maybeSingle();
+        .from("kpis")
+        .update(patch)
+        .eq("id", String(args.kpi_id))
+        .eq("user_id", userId)
+        .select("*")
+        .maybeSingle();
       if (error) throw permissionError(error, "update this KPI");
       if (!data) throw new Error("KPI not found or not yours");
       return data;
@@ -304,11 +409,17 @@ export const goalTools: McpTool[] = [
   },
   {
     name: "delete_kpi",
-    description: "Delete one of your KPIs.",
+    description: "Delete one of your own KPIs.",
     inputSchema: objectSchema({ kpi_id: { type: "string" } }, ["kpi_id"]),
-    handler: async ({ client }, args) => {
-      const { error } = await client.from("kpis").delete().eq("id", String(args.kpi_id));
+    handler: async ({ client, userId }, args) => {
+      const { data, error } = await client
+        .from("kpis")
+        .delete()
+        .eq("id", String(args.kpi_id))
+        .eq("user_id", userId)
+        .select("id");
       if (error) throw permissionError(error, "delete this KPI");
+      if (!data || data.length === 0) throw new Error("KPI not found or not yours");
       return { deleted: true, kpi_id: args.kpi_id };
     },
   },

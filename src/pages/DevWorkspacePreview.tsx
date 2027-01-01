@@ -367,6 +367,7 @@ const SEED_TASKS: TaskRow[] = [
     estimated_hours: 8,
     logged_hours: 5.5,
     created_by: "u-pawan",
+    creator_name: "Pawan Shukla",
     completed_at: null,
     created_at: "2026-12-28T09:00:00Z",
     updated_at: "2026-12-31T08:00:00Z",
@@ -388,6 +389,7 @@ const SEED_TASKS: TaskRow[] = [
     logged_hours: 4,
     blocked_by: ["t-101"],
     created_by: "u-pawan",
+    creator_name: "Pawan Shukla",
     completed_at: null,
     created_at: "2026-12-24T09:00:00Z",
     updated_at: "2026-12-31T07:00:00Z",
@@ -408,6 +410,7 @@ const SEED_TASKS: TaskRow[] = [
     estimated_hours: 4,
     logged_hours: 3.5,
     created_by: "u-meera",
+    creator_name: "Meera Nair",
     completed_at: null,
     created_at: "2026-12-29T09:00:00Z",
     updated_at: "2026-12-31T06:00:00Z",
@@ -428,6 +431,7 @@ const SEED_TASKS: TaskRow[] = [
     estimated_hours: 5,
     logged_hours: 0,
     created_by: "u-meera",
+    creator_name: "Meera Nair",
     completed_at: null,
     created_at: "2026-12-27T09:00:00Z",
     updated_at: "2026-12-30T09:00:00Z",
@@ -1111,6 +1115,7 @@ function DevWorkspaceInner({
                   focusStatus={null}
                   columnRefs={columnRefs}
                   sectionTitles={sectionTitles}
+                  allowDragOverride={!user}
                   onCreateInStatus={() => setShowNewTask(true)}
                   onOpenTask={setInspectTask}
                   onMoveTask={handleStatusChange}

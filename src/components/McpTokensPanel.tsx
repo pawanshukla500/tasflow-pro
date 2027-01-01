@@ -926,6 +926,18 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
 
         {/* TAB 4: MCP TOOL CATALOG */}
         <TabsContent value="tools" className="space-y-3 pt-3">
+          <div className="huly-panel p-3.5 space-y-1.5 text-xs">
+            <div className="flex items-center gap-2 font-medium text-foreground">
+              <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span>Role-Based MCP Access Control</span>
+            </div>
+            <p className="text-muted-foreground leading-relaxed">
+              Every MCP call enforces the exact same role hierarchy as TaskFlow Pro:{" "}
+              <strong className="text-foreground">Admin / Managing Director</strong> (organization-wide),{" "}
+              <strong className="text-foreground">Department Manager</strong> (managed department(s) only), and{" "}
+              <strong className="text-foreground">Team Member</strong> (own tasks &amp; details only).
+            </p>
+          </div>
           <div className="huly-panel overflow-hidden divide-y divide-border/60">
             {MCP_CATALOG_TOOLS.map((tool) => (
               <div key={tool.name} className="flex items-center justify-between gap-3 px-4 py-2.5">
@@ -939,7 +951,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                   <p className="text-xs text-muted-foreground mt-0.5">{tool.desc}</p>
                 </div>
                 <Badge variant="outline" className="text-[11px] shrink-0">
-                  RLS scoped
+                  {tool.roleAccess}
                 </Badge>
               </div>
             ))}

@@ -15,7 +15,6 @@ import {
   AlertTriangle,
   Loader2,
   CheckCircle2,
-  Target,
   Users,
   Download,
   Plus,
@@ -28,10 +27,14 @@ import {
   ListTodo,
   FolderKanban,
   CalendarClock,
+  Search,
+  UserCheck,
+  ShieldAlert,
+  Building2,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAccessScope } from "@/hooks/useAccessScope";
 import { ScopeBanner } from "@/components/ScopeBanner";
@@ -43,6 +46,8 @@ import { useTasks, type TaskRow } from "@/hooks/useTasks";
 import { useProjects } from "@/hooks/useProjects";
 import CreateTaskModal from "@/components/CreateTaskModal";
 import EditTaskModal from "@/components/EditTaskModal";
+import { ProjectBadge } from "@/components/ProjectBadge";
+import { AssigneeDisplay } from "@/components/task/TaskPresentation";
 import {
   HulyPriorityIcon,
   HulyStatusIcon,
@@ -54,6 +59,7 @@ import {
   LIFECYCLE_META,
   normalizeProjectLifecycleStatus,
   PROJECT_LIFECYCLE_STATUSES,
+  taskPriorityToTier,
 } from "@/lib/hulyTracker";
 import { formatSlotRange, readWorkSlots, type WorkSlot } from "@/lib/timeBlocking";
 import { CountUp } from "@/components/motion";
@@ -216,6 +222,11 @@ const Dashboard = () => {
   const [motivation, setMotivation] = useState<{ quote: string; author: string } | null>(null);
   const [scope, setScope] = useState<Scope>("all");
   const [userFilter, setUserFilter] = useState<string>("all");
+  const [deptFilter, setDeptFilter] = useState<string>("all");
+  const [taskFeedTab, setTaskFeedTab] = useState<
+    "pending" | "assigned_to_me" | "assigned_by_me" | "recent"
+  >("pending");
+  const [taskFeedSearch, setTaskFeedSearch] = useState("");
 
   const today = todayIST();
   const firstName = user?.profile?.name?.split(" ")[0] || "User";
@@ -264,8 +275,11 @@ const Dashboard = () => {
         (t) => t.assignees.some((a) => a.user_id === userFilter) || t.created_by === userFilter,
       );
     }
+    if (accessScope.hasFullAccess && deptFilter !== "all") {
+      filtered = filtered.filter((t) => t.department_id === deptFilter);
+    }
     return filtered;
-  }, [allTasks, scope, user, userFilter, accessScope, profiles, scopedProfiles, filterTasks]);
+  }, [allTasks, scope, user, userFilter, deptFilter, accessScope, profiles, scopedProfiles, filterTasks]);
 
   useEffect(() => {
     const syncSlots = () => setWorkSlots(readWorkSlots());
@@ -341,7 +355,40 @@ const Dashboard = () => {
   const inReviewCount = tasks.filter(
     (t) => t.status === "pending_review" || t.status === "in_review",
   ).length;
+  const blockedCount = tasks.filter((t) => t.status === "blocked").length;
   const doneCount = tasks.filter((t) => t.status === "done").length;
+  const completionPct = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : 0;
+  const urgentOpenCount = tasks.filter((t) => {
+    if (t.status === "done") return false;
+    const tier = taskPriorityToTier(t.priority);
+    return tier === "P0" || tier === "P1";
+  }).length;
+  const assignedToMeOpen = useMemo(
+    () =>
+      tasks
+        .filter((t) => t.status !== "done" && !!user && t.assignees.some((a) => a.user_id === user.id))
+        .sort((a, b) => (a.due_date || "9999-12-31").localeCompare(b.due_date || "9999-12-31")),
+    [tasks, user],
+  );
+  const assignedByMeOpen = useMemo(
+    () =>
+      tasks
+        .filter((t) => t.status !== "done" && !!user && t.created_by === user.id)
+        .sort((a, b) => (a.due_date || "9999-12-31").localeCompare(b.due_date || "9999-12-31")),
+    [tasks, user],
+  );
+  const projectTaskStats = useMemo(() => {
+    const map = new Map<string, { total: number; done: number; overdue: number }>();
+    for (const t of tasks) {
+      if (!t.project_id) continue;
+      const cur = map.get(t.project_id) || { total: 0, done: 0, overdue: 0 };
+      cur.total += 1;
+      if (t.status === "done") cur.done += 1;
+      else if (t.due_date && t.due_date < today) cur.overdue += 1;
+      map.set(t.project_id, cur);
+    }
+    return map;
+  }, [tasks, today]);
 
   const { activitySeries, createdSpark, completedSpark, completedThisWeek, completedLastWeek } =
     useMemo(() => {
@@ -507,9 +554,34 @@ const Dashboard = () => {
 
   const canCreateTask = accessScope.canCreateTasks;
   const showLeadershipPanels = accessScope.canViewDeptPerformance;
-  const ongoing = tasks
-    .filter((t) => t.status !== "done")
-    .sort((a, b) => (a.due_date || "9999-12-31").localeCompare(b.due_date || "9999-12-31"));
+  const ongoing = useMemo(
+    () =>
+      tasks
+        .filter((t) => t.status !== "done")
+        .sort((a, b) => (a.due_date || "9999-12-31").localeCompare(b.due_date || "9999-12-31")),
+    [tasks],
+  );
+
+  const activeFeedTasks = useMemo(() => {
+    const base =
+      taskFeedTab === "pending"
+        ? ongoing
+        : taskFeedTab === "assigned_to_me"
+          ? assignedToMeOpen
+          : taskFeedTab === "assigned_by_me"
+            ? assignedByMeOpen
+            : tasks;
+    const q = taskFeedSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        (t.creator_name || "").toLowerCase().includes(q) ||
+        (t.department_name || "").toLowerCase().includes(q) ||
+        (t.project_name || "").toLowerCase().includes(q) ||
+        t.assignees.some((a) => a.name.toLowerCase().includes(q)),
+    );
+  }, [taskFeedTab, ongoing, assignedToMeOpen, assignedByMeOpen, tasks, taskFeedSearch]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-background page-enter">
@@ -608,6 +680,22 @@ const Dashboard = () => {
                 </button>
               ))}
             </div>
+            {accessScope.hasFullAccess && scopedDepartments.length > 0 && (
+              <Select value={deptFilter} onValueChange={setDeptFilter}>
+                <SelectTrigger className="h-8 w-full sm:w-[184px] text-xs cursor-pointer">
+                  <Building2 className="h-3.5 w-3.5 mr-1.5 text-muted-foreground shrink-0" />
+                  <SelectValue placeholder="All departments" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All departments</SelectItem>
+                  {scopedDepartments.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             {accessScope.canViewDeptPerformance && (
               <Select value={userFilter} onValueChange={setUserFilter}>
                 <SelectTrigger className="h-8 w-full sm:w-[196px] text-xs cursor-pointer">
@@ -624,7 +712,7 @@ const Dashboard = () => {
               </Select>
             )}
             <span className="text-xs text-muted-foreground font-mono-num sm:ml-auto">
-              {tasks.length} task{tasks.length === 1 ? "" : "s"}
+              {tasks.length} task{tasks.length === 1 ? "" : "s"} · {completionPct}% delivered
             </span>
           </div>
 
@@ -665,7 +753,71 @@ const Dashboard = () => {
             ))}
           </div>
 
-          {/* Director & Leadership Command Overview: Department Standings + People Live Focus */}
+          {/* Operational Health Breakdown Strip */}
+          <div
+            className="huly-panel grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-border/60 overflow-hidden"
+            data-testid="home-operational-health-strip"
+          >
+            <button
+              type="button"
+              onClick={() => navigate("/board")}
+              className="px-3.5 py-2.5 text-left hover:bg-muted/35 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] text-muted-foreground">Pending Review</p>
+              <p className="text-sm font-semibold font-mono-num text-warning mt-0.5">
+                {inReviewCount}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate("/board")}
+              className="px-3.5 py-2.5 text-left hover:bg-muted/35 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] text-muted-foreground">Blocked</p>
+              <p
+                className={cn(
+                  "text-sm font-semibold font-mono-num mt-0.5",
+                  blockedCount > 0 ? "text-destructive" : "text-foreground",
+                )}
+              >
+                {blockedCount}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate("/my-tasks")}
+              className="px-3.5 py-2.5 text-left hover:bg-muted/35 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] text-muted-foreground">P0 / P1 Open</p>
+              <p className="text-sm font-semibold font-mono-num text-foreground mt-0.5">
+                {urgentOpenCount}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTaskFeedTab("assigned_by_me")}
+              className="px-3.5 py-2.5 text-left hover:bg-muted/35 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] text-muted-foreground">Assigned by Me (Open)</p>
+              <p className="text-sm font-semibold font-mono-num text-primary mt-0.5">
+                {assignedByMeOpen.length}
+              </p>
+            </button>
+            <div className="px-3.5 py-2.5 col-span-2 sm:col-span-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-muted-foreground">Delivery Rate</span>
+                <span className="font-mono-num font-semibold text-success">{completionPct}%</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-muted overflow-hidden mt-1.5">
+                <div
+                  className="h-full rounded-full bg-success transition-all duration-300"
+                  style={{ width: `${completionPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Director / Department Command Overview */}
           {showLeadershipPanels && (
             <DirectorOverviewSection
               departments={scopedDepartments}
@@ -673,10 +825,202 @@ const Dashboard = () => {
               tasks={tasks}
               projects={projects}
               today={today}
+              title={
+                accessScope.hasFullAccess
+                  ? "Director Command Overview"
+                  : accessScope.isHR
+                    ? "People Operations Overview"
+                    : "Department Command Overview"
+              }
+              subtitle={
+                accessScope.hasFullAccess
+                  ? "Live org standings across departments, people, and active projects"
+                  : `Live standings across ${deptNames.join(", ") || "your managed department"}`
+              }
               onOpenTask={setEditingTask}
               onOpenProject={(projectId) => navigate(`/projects/${projectId}?view=overview`)}
             />
           )}
+
+          {/* Detailed Actionable Tasks & Assignments Feed (shows Assigned To + Assigned By + Project + Dept) */}
+          <section className="huly-panel overflow-hidden" data-testid="home-assignments-overview">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 huly-list-subheader">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: "pending", label: "Pending & Priority", count: ongoing.length },
+                    { id: "assigned_to_me", label: "Assigned to Me", count: assignedToMeOpen.length },
+                    { id: "assigned_by_me", label: "Assigned by Me", count: assignedByMeOpen.length },
+                    { id: "recent", label: "All Recent", count: tasks.length },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setTaskFeedTab(tab.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                      taskFeedTab === tab.id
+                        ? "bg-primary/14 text-primary"
+                        : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                    )}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="font-mono-num text-[10.5px] opacity-80">{tab.count}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative w-44 sm:w-52">
+                  <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Input
+                    value={taskFeedSearch}
+                    onChange={(e) => setTaskFeedSearch(e.target.value)}
+                    placeholder="Filter task, person, dept…"
+                    className="h-7 pl-8 text-xs bg-background/70"
+                  />
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => navigate("/my-tasks")}
+                >
+                  Open My Tasks
+                  <ArrowRight className="h-3 w-3 ml-1" />
+                </Button>
+              </div>
+            </div>
+
+            {tasksLoading ? (
+              <p className="text-xs text-muted-foreground text-center py-8">Loading tasks…</p>
+            ) : activeFeedTasks.length === 0 ? (
+              <div className="py-10 text-center space-y-2">
+                <CheckCircle2 className="h-7 w-7 text-success/60 mx-auto" />
+                <p className="text-xs text-muted-foreground">
+                  {taskFeedSearch.trim()
+                    ? "No tasks match your search filter."
+                    : "All caught up in this view."}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-border/60 text-[11px] font-medium text-muted-foreground">
+                      <th className="py-2 pl-4 pr-3">Task & Scope</th>
+                      <th className="py-2 px-2.5">Assigned To</th>
+                      <th className="py-2 px-2.5">Assigned By</th>
+                      <th className="py-2 px-2.5">Status</th>
+                      <th className="py-2 pl-2 pr-4 text-right">Due Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/50 text-xs">
+                    {activeFeedTasks.slice(0, 12).map((task) => {
+                      const isOverdue = Boolean(
+                        task.due_date && task.due_date < today && task.status !== "done",
+                      );
+                      const isDueToday = task.due_date === today && task.status !== "done";
+                      const tier = taskPriorityToTier(task.priority);
+                      return (
+                        <tr key={task.id} className="huly-list-row transition-colors">
+                          <td className="py-2.5 pl-4 pr-3 max-w-[360px]">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <HulyStatusIcon status={task.status} className="mt-0.5 shrink-0" />
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <HulyPriorityIcon priority={task.priority} className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+                                    {tier}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingTask(task)}
+                                    className="font-medium text-foreground truncate text-left hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:underline"
+                                  >
+                                    {task.title}
+                                  </button>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {task.project_name && (
+                                    <ProjectBadge
+                                      name={task.project_name}
+                                      color={task.project_color}
+                                      icon={task.project_icon}
+                                    />
+                                  )}
+                                  {task.department_name && (
+                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                      {task.department_name}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2.5 max-w-[190px]">
+                            <AssigneeDisplay assignees={task.assignees} />
+                          </td>
+                          <td className="py-2.5 px-2.5 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
+                              <UserCheck className="h-3 w-3 shrink-0 text-muted-foreground/75" />
+                              <span className="font-medium text-foreground/90">
+                                {task.creator_name || "Unknown"}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-2.5 whitespace-nowrap">
+                            <span
+                              className={cn(
+                                "text-[10.5px] font-medium rounded px-2 py-0.5 inline-flex",
+                                statusBadgeClasses[task.status] || "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              {statusLabels[task.status] || task.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pl-2 pr-4 text-right whitespace-nowrap">
+                            {task.due_date ? (
+                              <span
+                                className={cn(
+                                  "font-mono-num text-[11px] inline-flex items-center justify-end gap-1",
+                                  isOverdue
+                                    ? "text-destructive font-semibold"
+                                    : isDueToday
+                                      ? "text-warning font-medium"
+                                      : "text-muted-foreground",
+                                )}
+                              >
+                                {isOverdue && <AlertTriangle className="h-3 w-3" />}
+                                {formatDateIST(task.due_date)}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {activeFeedTasks.length > 12 && (
+                  <div className="px-4 py-2 border-t border-border/50 flex items-center justify-between text-[11px] text-muted-foreground bg-muted/15">
+                    <span>
+                      Showing 12 of {activeFeedTasks.length} matching tasks
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate("/my-tasks")}
+                      className="text-primary hover:underline cursor-pointer font-medium"
+                    >
+                      View all in My Tasks
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
 
           {/* Huly Project Lifecycle Spaces + Today's Time-Blocks */}
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-3.5">
@@ -720,21 +1064,39 @@ const Dashboard = () => {
                 </div>
               ) : (
                 <div className="divide-y divide-border/60">
-                  {projects.slice(0, 4).map((proj) => (
-                    <button
-                      key={proj.id}
-                      type="button"
-                      onClick={() => navigate(`/projects/${proj.id}?view=overview`)}
-                      className="w-full flex items-center gap-2.5 px-4 py-2 text-left huly-list-row cursor-pointer"
-                    >
-                      <ProjectGlyph icon={proj.icon} color={proj.color} className="h-3.5 w-3.5" />
-                      <span className="flex-1 text-xs font-medium text-foreground truncate">
-                        {proj.name}
-                      </span>
-                      <ProjectTierBadge tier={proj.priority_tier} />
-                      <ProjectLifecycleBadge status={proj.lifecycle_status} />
-                    </button>
-                  ))}
+                  {projects.slice(0, 5).map((proj) => {
+                    const stats = projectTaskStats.get(proj.id) || { total: 0, done: 0, overdue: 0 };
+                    const pct = stats.total > 0 ? Math.round((stats.done / stats.total) * 100) : 0;
+                    return (
+                      <button
+                        key={proj.id}
+                        type="button"
+                        onClick={() => navigate(`/projects/${proj.id}?view=overview`)}
+                        className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left huly-list-row cursor-pointer"
+                      >
+                        <ProjectGlyph icon={proj.icon} color={proj.color} className="h-3.5 w-3.5 shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-medium text-foreground truncate">{proj.name}</p>
+                          <div className="flex items-center gap-2 mt-1">
+                            <div className="w-20 h-1 rounded-full bg-muted overflow-hidden">
+                              <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+                            </div>
+                            <span className="text-[10.5px] font-mono-num text-muted-foreground">
+                              {stats.done}/{stats.total} done
+                            </span>
+                            {stats.overdue > 0 && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-mono-num font-semibold text-destructive">
+                                <ShieldAlert className="h-2.5 w-2.5" />
+                                {stats.overdue} overdue
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <ProjectTierBadge tier={proj.priority_tier} />
+                        <ProjectLifecycleBadge status={proj.lifecycle_status} />
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -938,8 +1300,8 @@ const Dashboard = () => {
             </div>
           </div>
 
-          {/* Workflows + Pending Tasks */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+          {/* Active Workflows + Team Performance (no duplicate Department panel) */}
+          <div className={cn("grid grid-cols-1 gap-3.5", showLeadershipPanels && "lg:grid-cols-2")}>
             <section className="huly-panel overflow-hidden">
               <div className="flex items-center justify-between px-4 py-2.5 huly-list-subheader">
                 <div className="flex items-center gap-2">
@@ -1015,93 +1377,7 @@ const Dashboard = () => {
               )}
             </section>
 
-            <section className="huly-panel overflow-hidden">
-              <div className="flex items-center justify-between px-4 py-2.5 huly-list-subheader">
-                <div className="flex items-center gap-2">
-                  <Clock className="h-3.5 w-3.5 text-warning" />
-                  <h2 className="text-[13px] font-medium text-foreground">Pending Tasks</h2>
-                  {ongoing.length > 0 && (
-                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono-num text-muted-foreground">
-                      {ongoing.length}
-                    </span>
-                  )}
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 px-2 cursor-pointer text-xs text-muted-foreground hover:text-foreground"
-                  onClick={() => navigate("/my-tasks")}
-                >
-                  My Tasks
-                  <ArrowRight className="h-3 w-3 ml-1" />
-                </Button>
-              </div>
-              {ongoing.length === 0 ? (
-                <div className="py-8 text-center">
-                  <CheckCircle2 className="h-7 w-7 text-success/60 mx-auto mb-1.5" />
-                  <p className="text-xs text-muted-foreground">All caught up with nothing pending</p>
-                </div>
-              ) : (
-                <div className="divide-y divide-border/60 max-h-[296px] overflow-y-auto">
-                  {ongoing.slice(0, 8).map((task) => {
-                    const isOverdue = task.due_date && task.due_date < today;
-                    const isDueToday = task.due_date === today;
-                    return (
-                      <button
-                        key={task.id}
-                        type="button"
-                        onClick={() => setEditingTask(task)}
-                        className="flex w-full items-center gap-2.5 px-4 py-2 huly-list-row text-left cursor-pointer"
-                      >
-                        <HulyStatusIcon status={task.status} />
-                        <HulyPriorityIcon priority={task.priority} />
-                        <span className="flex-1 text-[13px] text-foreground truncate">
-                          {task.title}
-                        </span>
-                        <span
-                          className={cn(
-                            "text-[10px] font-medium rounded px-1.5 py-0.5 shrink-0 hidden sm:inline-flex",
-                            statusBadgeClasses[task.status] || "bg-muted text-muted-foreground",
-                          )}
-                        >
-                          {statusLabels[task.status] || task.status}
-                        </span>
-                        {task.due_date && (
-                          <span
-                            className={cn(
-                              "text-[11px] shrink-0 font-mono-num inline-flex items-center gap-1",
-                              isOverdue
-                                ? "text-destructive font-semibold"
-                                : isDueToday
-                                  ? "text-warning font-medium"
-                                  : "text-muted-foreground",
-                            )}
-                          >
-                            {isOverdue && <AlertTriangle className="h-3 w-3" />}
-                            {formatDateIST(task.due_date)}
-                          </span>
-                        )}
-                        <div className="flex -space-x-1.5 shrink-0">
-                          {task.assignees.slice(0, 2).map((a) => (
-                            <div
-                              key={a.user_id}
-                              className="w-6 h-6 rounded-full bg-primary/15 text-primary flex items-center justify-center text-[9px] font-semibold border border-card"
-                              title={a.name}
-                            >
-                              {getInitials(a.name)}
-                            </div>
-                          ))}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          </div>
-
-          {showLeadershipPanels && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            {showLeadershipPanels && (
               <section className="huly-panel overflow-hidden">
                 <div className="flex items-center justify-between px-4 py-2.5 huly-list-subheader">
                   <div className="flex items-center gap-2">
@@ -1172,152 +1448,8 @@ const Dashboard = () => {
                   </div>
                 )}
               </section>
-
-              <section className="huly-panel overflow-hidden">
-                <div className="flex items-center justify-between px-4 py-2.5 huly-list-subheader">
-                  <div className="flex items-center gap-2">
-                    <Target className="h-3.5 w-3.5 text-primary" />
-                    <h2 className="text-[13px] font-medium text-foreground">Department Overview</h2>
-                  </div>
-                </div>
-                {scopedDepartments.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-6 text-center">No departments yet</p>
-                ) : (
-                  <div className="divide-y divide-border/60">
-                    {scopedDepartments.map((d) => {
-                      const deptTasks = tasks.filter((t) => t.department_id === d.id);
-                      const deptDone = deptTasks.filter((t) => t.status === "done").length;
-                      const completionRate =
-                        deptTasks.length > 0 ? Math.round((deptDone / deptTasks.length) * 100) : 0;
-                      const overdue = deptTasks.filter(
-                        (t) => t.due_date && t.due_date < today && t.status !== "done",
-                      ).length;
-                      return (
-                        <div key={d.id} className="px-4 py-2.5 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <div
-                                className="w-2.5 h-2.5 rounded-full shrink-0"
-                                style={{ backgroundColor: d.color }}
-                              />
-                              <span className="text-xs font-medium text-foreground truncate">
-                                {d.name}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              {overdue > 0 && (
-                                <Badge variant="destructive" className="text-[9px] px-1.5 py-0">
-                                  {overdue} overdue
-                                </Badge>
-                              )}
-                              <span className="text-[11px] font-mono-num text-muted-foreground">
-                                {deptTasks.length} tasks
-                              </span>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full",
-                                  completionRate >= 80
-                                    ? "bg-success"
-                                    : completionRate >= 60
-                                      ? "bg-primary"
-                                      : "bg-warning",
-                                )}
-                                style={{ width: `${completionRate}%` }}
-                              />
-                            </div>
-                            <span className="text-[11px] font-mono-num text-foreground font-semibold w-8 text-right">
-                              {completionRate}%
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            </div>
-          )}
-
-          {/* Recent tasks */}
-          <section className="huly-panel overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-2.5 huly-list-subheader">
-              <h2 className="text-[13px] font-medium text-foreground">Recent Tasks</h2>
-              <span className="text-[11px] font-mono-num text-muted-foreground">
-                {tasks.length} total
-              </span>
-            </div>
-            {tasksLoading ? (
-              <p className="text-xs text-muted-foreground text-center py-5">Loading…</p>
-            ) : tasks.length === 0 ? (
-              <div className="text-center py-8">
-                <p className="text-xs text-muted-foreground">No tasks yet</p>
-                {canCreateTask && (
-                  <Button
-                    size="sm"
-                    className="mt-3 h-7 text-xs cursor-pointer"
-                    onClick={() => setShowCreate(true)}
-                  >
-                    <Plus className="h-3.5 w-3.5 mr-1" />
-                    Create your first task
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <div className="divide-y divide-border/60">
-                {tasks.slice(0, 8).map((task) => (
-                  <button
-                    key={task.id}
-                    type="button"
-                    onClick={() => setEditingTask(task)}
-                    className="flex w-full items-center gap-2.5 px-4 py-2 huly-list-row text-left cursor-pointer"
-                  >
-                    <HulyStatusIcon status={task.status} />
-                    <HulyPriorityIcon priority={task.priority} />
-                    <span className="flex-1 text-[13px] text-foreground truncate">
-                      {task.title}
-                    </span>
-                    <span
-                      className={cn(
-                        "text-[10px] font-medium rounded px-1.5 py-0.5 shrink-0",
-                        statusBadgeClasses[task.status] || "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      {statusLabels[task.status] || task.status}
-                    </span>
-                    {task.due_date && (
-                      <span
-                        className={cn(
-                          "text-[11px] shrink-0 font-mono-num",
-                          task.due_date < today && task.status !== "done"
-                            ? "text-destructive font-medium"
-                            : task.due_date === today
-                              ? "text-warning"
-                              : "text-muted-foreground",
-                        )}
-                      >
-                        {formatDateIST(task.due_date)}
-                      </span>
-                    )}
-                    <div className="flex -space-x-1.5 shrink-0">
-                      {task.assignees.slice(0, 2).map((a) => (
-                        <div
-                          key={a.user_id}
-                          className="w-6 h-6 rounded-full bg-primary/15 text-primary flex items-center justify-center text-[9px] font-semibold border border-card"
-                          title={a.name}
-                        >
-                          {getInitials(a.name)}
-                        </div>
-                      ))}
-                    </div>
-                  </button>
-                ))}
-              </div>
             )}
-          </section>
+          </div>
         </div>
       </div>
 

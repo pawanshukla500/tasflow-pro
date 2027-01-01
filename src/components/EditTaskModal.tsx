@@ -352,10 +352,25 @@ const EditTaskModal = ({ task, onClose, onSaved }: EditTaskModalProps) => {
         <div className="bg-card rounded-xl border border-border w-full max-w-6xl h-[min(92vh,52rem)] max-h-[92vh] flex flex-col animate-fade-in overflow-hidden">
           <div className="flex items-start justify-between gap-3 border-b px-4 py-3">
             <div className="min-w-0">
-              <p className="text-xs font-medium text-muted-foreground">
-                {canEdit ? "Edit task" : "View task"}
-              </p>
-              <h2 className="truncate text-lg font-semibold text-foreground">{title.trim() || "Untitled task"}</h2>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                <span className="font-medium">{canEdit ? "Edit task" : "View task"}</span>
+                <span className="opacity-40">·</span>
+                <span data-testid="edit-task-assigned-by">
+                  Assigned by{" "}
+                  <span className="font-medium text-foreground">
+                    {task.creator_name ||
+                      (task.created_by ? users.find((u) => u.id === task.created_by)?.name : null) ||
+                      "Unknown"}
+                  </span>
+                </span>
+                {task.created_at && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span className="font-mono-num">{format(new Date(task.created_at), "d MMM yyyy")}</span>
+                  </>
+                )}
+              </div>
+              <h2 className="truncate text-lg font-semibold text-foreground mt-0.5">{title.trim() || "Untitled task"}</h2>
               {!canEdit && (
                 <p className="text-xs text-muted-foreground mt-0.5">You can update progress and status only.</p>
               )}

@@ -49,6 +49,8 @@ describe("workspace navigation with projects and unified inbox", () => {
     const board = readFileSync(resolve(root, "src/components/ProjectBoardView.tsx"), "utf8");
     expect(board).toContain("PROJECT_BOARD_COLUMNS");
     expect(board).toContain("taskProcessTransition");
-    expect(board).toContain("onDrop");
+    expect(board).toContain("DndContext");
+    expect(board).toContain("DragOverlay");
+    expect(board).toContain("onDragEnd");
   });
 });

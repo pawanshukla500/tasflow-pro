@@ -8,6 +8,7 @@ import {
   FolderKanban,
   Search,
   ShieldAlert,
+  UserCheck,
   Users,
   X,
 } from "lucide-react";
@@ -41,6 +42,8 @@ interface DirectorOverviewSectionProps {
   tasks: TaskRow[];
   projects: ProjectRow[];
   today: string;
+  title?: string;
+  subtitle?: string;
   onOpenTask: (task: TaskRow) => void;
   onOpenProject: (projectId: string) => void;
 }
@@ -77,6 +80,8 @@ export function DirectorOverviewSection({
   tasks,
   projects,
   today,
+  title = "Director Command Overview",
+  subtitle = "Live org standings across departments, people, and active projects",
   onOpenTask,
   onOpenProject,
 }: DirectorOverviewSectionProps) {
@@ -125,6 +130,11 @@ export function DirectorOverviewSection({
     return overview.departments.find((d) => d.id === selectedDeptId)?.name || null;
   }, [overview.departments, selectedDeptId]);
 
+  const filteredProjects = useMemo(() => {
+    if (!selectedDeptName) return overview.projects;
+    return overview.projects.filter((p) => p.departmentName === selectedDeptName);
+  }, [overview.projects, selectedDeptName]);
+
   const copyProjectId = async (projectId: string, name: string) => {
     try {
       await navigator.clipboard.writeText(projectId);
@@ -145,11 +155,9 @@ export function DirectorOverviewSection({
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 huly-list-subheader">
           <div className="flex items-center gap-2">
             <Building2 className="h-3.5 w-3.5 text-primary" />
-            <h2 className="text-[13px] font-semibold text-foreground">
-              Director Command Overview
-            </h2>
+            <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>
             <span className="hidden sm:inline text-[11px] text-muted-foreground">
-              Live org standings across departments, people, and active projects
+              {subtitle}
             </span>
           </div>
           {selectedDeptName && (
@@ -261,6 +269,7 @@ export function DirectorOverviewSection({
                 <tr className="border-b border-border/60 text-[11px] font-medium text-muted-foreground">
                   <th className="py-2 pl-4 pr-3">Department</th>
                   <th className="py-2 px-2">Team</th>
+                  <th className="py-2 px-2 text-right">Open / Total</th>
                   <th className="py-2 px-2 text-right">Working</th>
                   <th className="py-2 px-2 text-right">Review</th>
                   <th className="py-2 px-2 text-right">Overdue</th>
@@ -302,6 +311,12 @@ export function DirectorOverviewSection({
                       <td className="py-2.5 px-2 font-mono-num text-muted-foreground whitespace-nowrap">
                         <span className="text-foreground font-medium">{dept.activeMembers}</span>
                         /{dept.memberCount}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono-num whitespace-nowrap">
+                        <span className="text-foreground font-medium">
+                          {Math.max(0, dept.totalTasks - dept.doneCount)}
+                        </span>
+                        <span className="text-muted-foreground">/{dept.totalTasks}</span>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono-num text-primary font-medium">
                         {dept.workingCount}
@@ -480,20 +495,30 @@ export function DirectorOverviewSection({
                     </span>
 
                     {/* Live Focus Task */}
-                    <div className="flex-1 min-w-[180px]">
+                    <div className="flex-1 min-w-[180px] space-y-0.5">
                       {person.currentFocusTask ? (
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <HulyStatusIcon status={person.currentFocusTask.status} />
-                          <HulyPriorityIcon priority={person.currentFocusTask.priority} />
-                          {person.currentFocusProjectKey && (
-                            <span className="huly-mono-key text-[10px] shrink-0">
-                              {person.currentFocusProjectKey}
+                        <>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <HulyStatusIcon status={person.currentFocusTask.status} />
+                            <HulyPriorityIcon priority={person.currentFocusTask.priority} />
+                            {person.currentFocusProjectKey && (
+                              <span className="huly-mono-key text-[10px] shrink-0">
+                                {person.currentFocusProjectKey}
+                              </span>
+                            )}
+                            <span className="text-xs text-foreground truncate">
+                              {person.currentFocusTask.title}
                             </span>
+                          </div>
+                          {person.currentFocusTask.creator_name && (
+                            <p className="text-[10.5px] text-muted-foreground truncate pl-5">
+                              Assigned by{" "}
+                              <span className="text-foreground/85 font-medium">
+                                {person.currentFocusTask.creator_name}
+                              </span>
+                            </p>
                           )}
-                          <span className="text-xs text-foreground truncate">
-                            {person.currentFocusTask.title}
-                          </span>
-                        </div>
+                        </>
                       ) : (
                         <span className="text-xs text-muted-foreground">
                           No open task assigned
@@ -612,11 +637,14 @@ export function DirectorOverviewSection({
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 pl-5 text-[11px] text-muted-foreground">
-                        <span>{TASK_STATUS_LABELS[task.status] || task.status}</span>
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          <HulyPriorityIcon priority={task.priority} className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{TASK_STATUS_LABELS[task.status] || task.status}</span>
+                        </span>
                         {task.due_date && (
                           <span
                             className={cn(
-                              "font-mono-num inline-flex items-center gap-1",
+                              "font-mono-num inline-flex items-center gap-1 shrink-0",
                               overdue && "text-destructive font-semibold",
                             )}
                           >
@@ -625,6 +653,19 @@ export function DirectorOverviewSection({
                           </span>
                         )}
                       </div>
+                      {(task.creator_name || task.project_name) && (
+                        <div className="flex items-center justify-between gap-2 pl-5 text-[10.5px] text-muted-foreground">
+                          {task.creator_name ? (
+                            <span className="inline-flex items-center gap-1 truncate">
+                              <UserCheck className="h-2.5 w-2.5 shrink-0" />
+                              By <span className="text-foreground/85">{task.creator_name}</span>
+                            </span>
+                          ) : <span />}
+                          {task.project_name && (
+                            <span className="truncate text-foreground/75">{task.project_name}</span>
+                          )}
+                        </div>
+                      )}
                     </button>
                   );
                 })
@@ -641,16 +682,18 @@ export function DirectorOverviewSection({
                 </h3>
               </div>
               <span className="text-[11px] font-mono-num text-muted-foreground">
-                {overview.projects.length}
+                {filteredProjects.length}
               </span>
             </div>
-            {overview.projects.length === 0 ? (
+            {filteredProjects.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-                No active projects yet.
+                {selectedDeptName
+                  ? `No active projects under ${selectedDeptName}.`
+                  : "No active projects yet."}
               </div>
             ) : (
               <div className="divide-y divide-border/50 max-h-[360px] overflow-y-auto">
-                {overview.projects.slice(0, 8).map((proj) => (
+                {filteredProjects.slice(0, 8).map((proj) => (
                   <div
                     key={proj.id}
                     className="px-4 py-2.5 hover:bg-muted/35 transition-colors space-y-1.5"

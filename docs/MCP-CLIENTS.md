@@ -102,9 +102,22 @@ Antigravity expects **`serverUrl`** instead of `url`:
 }
 ```
 
+## Role-Based Access Control (RBAC)
+
+MCP enforces the exact same role boundaries as the TaskFlow Pro web app on every tool call (in addition to Postgres RLS):
+
+| Role | Access Scope | Allowed MCP Capabilities |
+| --- | --- | --- |
+| **System Admin / Managing Director** | Organization-wide | Full access to all departments, team members, projects, tasks, workflows, goals, reports, and `get_department_overview`. |
+| **HR** | People ops (all departments) | Read team, departments, tasks, projects, reports, and `get_department_overview`; cannot delete others' projects or tasks. |
+| **Department Manager (HOD)** | Managed department(s) only | Department-wise access: own managed department(s), team members, projects, tasks, goals, reports, and `get_department_overview`. Blocked from querying or assigning outside managed departments. |
+| **Team Member (Employee)** | Personal tasks & details only | Own profile (`whoami`, `list_team_members`), own assigned/created tasks (including `assigned_by`), own KRAs/KPIs/notes, and only projects/workflows where they are assigned or the creator (with project task lists filtered to their own tasks). Blocked from `get_department_overview`, teammates' tasks, assigning others, or org goal/project writes. |
+
 ## Key MCP Tools
 
-- `sync_coding_work` — find or create a project and keep your active task in sync
+- `whoami`, `list_departments`, `list_team_members`, `get_department_overview`
+- `sync_coding_work` — find or create a role-scoped project and keep your active task in sync
 - `list_projects`, `get_project_overview`, `get_project_document`, `update_project_document`
 - `list_project_tasks`, `create_project_task`, `create_task`, `update_task`, `complete_task`
-- `whoami`, `list_my_tasks`, `get_dashboard`, `get_board`, `list_workflows`, `advance_workflow_stage`
+- `list_my_tasks`, `get_dashboard`, `get_board`, `list_calendar`, `get_report`, `export_tasks_csv`
+- `list_goals`, `list_kras`, `list_kpis`, `list_notes`, `list_task_attachments`, `list_workflows`, `advance_workflow_stage`

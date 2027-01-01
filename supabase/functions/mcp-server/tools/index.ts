@@ -5,11 +5,21 @@ import { orgTools } from "./org.ts";
 import { projectTools } from "./projects.ts";
 import { codingWorkTools } from "./coding-work.ts";
 import { inboxTools } from "./inbox.ts";
+import { dashboardTools } from "./dashboard.ts";
+import { reportTools } from "./reports.ts";
+import { goalTools } from "./goals.ts";
+import { noteTools } from "./notes.ts";
+import { attachmentTools } from "./attachments.ts";
 
 export const allTools: McpTool[] = [
   ...codingWorkTools,
   ...projectTools,
   ...taskTools,
+  ...dashboardTools,
+  ...reportTools,
+  ...goalTools,
+  ...noteTools,
+  ...attachmentTools,
   ...inboxTools,
   ...workflowTools,
   ...orgTools,
