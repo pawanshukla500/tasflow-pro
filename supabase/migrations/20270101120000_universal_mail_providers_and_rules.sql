@@ -59,6 +59,10 @@ ALTER TABLE public.user_email_accounts
   ADD COLUMN IF NOT EXISTS auth_mode TEXT NOT NULL DEFAULT 'oauth'
   CHECK (auth_mode IN ('oauth', 'firebase_popup', 'imap'));
 
+UPDATE public.user_email_accounts
+  SET auth_mode = 'imap'
+  WHERE provider = 'imap' AND auth_mode = 'oauth';
+
 -- Microsoft OAuth 2.0 CSRF state table (mirrors google_oauth_states)
 CREATE TABLE IF NOT EXISTS public.microsoft_oauth_states (
   state TEXT PRIMARY KEY,

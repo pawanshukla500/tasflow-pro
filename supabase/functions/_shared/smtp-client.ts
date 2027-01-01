@@ -58,8 +58,8 @@ async function readSmtpResponse(conn: SmtpConnLike, decoder: TextDecoder): Promi
     full += decoder.decode(buf.subarray(0, n));
     const lines = full.split("\r\n").filter(Boolean);
     const last = lines[lines.length - 1] || "";
-    // Final SMTP multiline response line has a space after the 3-digit status code (e.g., "250 OK")
-    if (/^\d{3} /.test(last)) {
+    // Final SMTP multiline response line has a space or end-of-line after the 3-digit code (RFC 5321)
+    if (/^\d{3}(?: |$)/.test(last)) {
       return { code: Number(last.slice(0, 3)), text: full };
     }
   }

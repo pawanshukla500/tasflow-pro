@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -53,17 +53,34 @@ export function ComposeEmailDialog({
   const [subject, setSubject] = useState(defaultSubject);
   const [body, setBody] = useState("");
   const [sending, setSending] = useState(false);
+  const wasOpenRef = useRef(false);
 
+  // Reset form cleanly ONLY on closed -> open transition so background account refreshes
+  // never discard the user's in-progress recipient, CC, subject, or message draft.
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
     const initial =
       (defaultAccountId && accounts.some((a) => a.id === defaultAccountId)
         ? defaultAccountId
         : accounts[0]?.id) || "";
     setAccountId(initial);
     setTo(defaultTo);
+    setCc("");
     setSubject(defaultSubject);
-  }, [open, accounts, defaultAccountId, defaultTo, defaultSubject]);
+    setBody("");
+  }, [open, defaultAccountId, defaultTo, defaultSubject, accounts]);
+
+  // If accounts finished loading after the dialog opened without a selected sender, pick the first.
+  useEffect(() => {
+    if (!open || accountId || accounts.length === 0) return;
+    setAccountId(
+      defaultAccountId && accounts.some((a) => a.id === defaultAccountId)
+        ? defaultAccountId
+        : accounts[0].id,
+    );
+  }, [open, accountId, accounts, defaultAccountId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,8 +117,11 @@ export function ComposeEmailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg p-0 overflow-hidden gap-0" data-testid="compose-email-dialog">
-        <DialogHeader className="px-5 py-3.5 border-b bg-card">
+      <DialogContent
+        className="max-w-lg max-h-[90dvh] flex flex-col p-0 overflow-hidden gap-0"
+        data-testid="compose-email-dialog"
+      >
+        <DialogHeader className="px-5 py-3.5 border-b bg-card shrink-0">
           <div className="flex items-center gap-2">
             <Mail className="h-4 w-4 text-primary" />
             <DialogTitle className="text-[15px] font-semibold">Compose email</DialogTitle>
@@ -111,7 +131,7 @@ export function ComposeEmailDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-3 bg-background">
+        <form onSubmit={handleSubmit} className="p-5 space-y-3 bg-background overflow-y-auto flex-1 min-h-0">
           <div className="space-y-1">
             <Label htmlFor="compose-from" className="text-xs">
               From

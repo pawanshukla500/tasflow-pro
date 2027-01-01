@@ -304,10 +304,10 @@ export function ConnectEmailAccountDialog({
       }}
     >
       <DialogContent
-        className="max-w-[520px] p-0 overflow-hidden gap-0"
+        className="max-w-[520px] max-h-[90dvh] flex flex-col p-0 overflow-hidden gap-0"
         data-testid="connect-email-dialog"
       >
-        <DialogHeader className="px-5 py-4 border-b bg-card">
+        <DialogHeader className="px-5 py-4 border-b bg-card shrink-0">
           <div className="flex items-center gap-2.5">
             {step === "imap" ? (
               <Button
@@ -338,7 +338,7 @@ export function ConnectEmailAccountDialog({
           </div>
         </DialogHeader>
 
-        <div className="p-5 space-y-4 bg-background">
+        <div className="p-5 space-y-4 bg-background overflow-y-auto flex-1 min-h-0">
           {step === "choose" ? (
             <>
               {/* Asana / Monday.com-style 1-Click OAuth Providers */}
@@ -441,8 +441,16 @@ export function ConnectEmailAccountDialog({
                     <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
                       <Wand2 className="h-3 w-3 text-primary shrink-0" />
                       <span>
-                        Detected <strong className="text-foreground">{liveHint.providerName}</strong>
-                        {liveHint.imapHost ? ` (${liveHint.imapHost})` : ""}
+                        {liveHint.detectedVia === "domain" ? (
+                          <>
+                            Detected <strong className="text-foreground">{liveHint.providerName}</strong>
+                            {liveHint.imapHost ? ` (${liveHint.imapHost})` : ""}
+                          </>
+                        ) : (
+                          <>
+                            Custom domain: click <strong className="text-foreground">Continue</strong> to auto-detect mail server via MX
+                          </>
+                        )}
                       </span>
                     </p>
                   )}
@@ -510,6 +518,8 @@ export function ConnectEmailAccountDialog({
               <div className="border-t border-border/60 pt-2.5">
                 <button
                   type="button"
+                  aria-expanded={showAdminDetails}
+                  aria-controls="connect-mail-admin-oauth"
                   onClick={() => setShowAdminDetails((v) => !v)}
                   className="flex w-full items-center justify-between text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
                 >
@@ -522,7 +532,10 @@ export function ConnectEmailAccountDialog({
                   />
                 </button>
                 {showAdminDetails && (
-                  <div className="mt-2 rounded-md border border-border/70 bg-muted/25 p-2.5 space-y-2 text-[11px]">
+                  <div
+                    id="connect-mail-admin-oauth"
+                    className="mt-2 rounded-md border border-border/70 bg-muted/25 p-2.5 space-y-2 text-[11px]"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-foreground">
                         <CheckCircle2
@@ -686,6 +699,8 @@ export function ConnectEmailAccountDialog({
               <div className="rounded-lg border border-border/70 bg-muted/20 overflow-hidden">
                 <button
                   type="button"
+                  aria-expanded={showServerFields}
+                  aria-controls="connect-mail-server-fields"
                   onClick={() => setShowServerFields((v) => !v)}
                   className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-muted/40 transition-colors cursor-pointer"
                 >
@@ -706,7 +721,10 @@ export function ConnectEmailAccountDialog({
                 </button>
 
                 {showServerFields && (
-                  <div className="p-3 pt-2 border-t border-border/60 space-y-2.5 bg-background/60">
+                  <div
+                    id="connect-mail-server-fields"
+                    className="p-3 pt-2 border-t border-border/60 space-y-2.5 bg-background/60"
+                  >
                     <div className="grid grid-cols-3 gap-2">
                       <div className="col-span-2 space-y-1">
                         <Label htmlFor="imap-host" className="text-[11px]">
@@ -772,7 +790,11 @@ export function ConnectEmailAccountDialog({
                     Confirms incoming IMAP works and starts syncing immediately.
                   </p>
                 </div>
-                <Switch checked={verifyConnection} onCheckedChange={setVerifyConnection} />
+                <Switch
+                  checked={verifyConnection}
+                  onCheckedChange={setVerifyConnection}
+                  aria-label="Verify live TLS login before saving"
+                />
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t">

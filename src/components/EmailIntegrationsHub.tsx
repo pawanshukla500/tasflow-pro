@@ -570,7 +570,11 @@ export function EmailIntegrationsHub({
                     <div className="flex items-center gap-2 shrink-0">
                       <Switch
                         checked={rule.enabled}
-                        onCheckedChange={(v) => void emailInbox.toggleRule(rule.id, v)}
+                        onCheckedChange={(v) => {
+                          void emailInbox.toggleRule(rule.id, v).catch((err) => {
+                            toast.error(err instanceof Error ? err.message : "Could not update rule");
+                          });
+                        }}
                         aria-label={`Toggle rule ${rule.name}`}
                       />
                       <Button
@@ -578,7 +582,11 @@ export function EmailIntegrationsHub({
                         size="icon"
                         className="h-7 w-7 text-muted-foreground hover:text-destructive cursor-pointer"
                         aria-label={`Delete rule ${rule.name}`}
-                        onClick={() => void emailInbox.deleteRule(rule.id)}
+                        onClick={() => {
+                          void emailInbox.deleteRule(rule.id).catch((err) => {
+                            toast.error(err instanceof Error ? err.message : "Could not delete rule");
+                          });
+                        }}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>

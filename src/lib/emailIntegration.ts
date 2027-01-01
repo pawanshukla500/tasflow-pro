@@ -589,17 +589,27 @@ function makePreviewEmailsForAccount(account: EmailAccount, userId: string): Inb
 }
 
 const ACCOUNT_SAFE_COLUMNS =
+  "id, user_id, organization_id, provider, auth_mode, email_address, display_name, status, scope, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, sync_enabled, last_synced_at, last_error, synced_count, created_at, updated_at";
+const ACCOUNT_SAFE_COLUMNS_LEGACY =
   "id, user_id, organization_id, provider, email_address, display_name, status, scope, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, sync_enabled, last_synced_at, last_error, synced_count, created_at, updated_at";
 
 export async function listEmailAccounts(): Promise<{
   accounts: EmailAccount[];
   backendMode: EmailBackendMode;
 }> {
-  const { data, error } = await db
+  let res = await db
     .from("user_email_accounts")
     .select(ACCOUNT_SAFE_COLUMNS)
     .order("created_at", { ascending: false });
 
+  if (res.error && /auth_mode|42703/i.test(String(res.error.message || ""))) {
+    res = await db
+      .from("user_email_accounts")
+      .select(ACCOUNT_SAFE_COLUMNS_LEGACY)
+      .order("created_at", { ascending: false });
+  }
+
+  const { data, error } = res;
   if (error) {
     if (isMissingEmailSchemaError(error)) {
       return {
