@@ -409,7 +409,15 @@ export function EmailMessageReader({
               />
               <div className="flex items-center justify-between">
                 <span className="text-[11px] text-muted-foreground">
-                  {account ? `Sending from ${account.email_address}` : "Reply"}
+                  {account
+                    ? `Sending from ${account.email_address} (${
+                        account.provider === "gmail_oauth"
+                          ? "Gmail"
+                          : account.provider === "outlook_oauth"
+                            ? "Outlook"
+                            : "SMTP"
+                      })`
+                    : "Reply"}
                 </span>
                 <Button
                   size="sm"

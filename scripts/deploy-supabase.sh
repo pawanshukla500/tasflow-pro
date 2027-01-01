@@ -73,6 +73,10 @@ if [[ -n "${SUPABASE_DB_PASSWORD:-}" ]]; then
     20260906094422
     20260906135409
     20260909163215
+    # Additional dashboard-applied remote versions that blocked `db push`
+    20261020145648
+    20261021073148
+    20261021083922
   )
   echo "==> Repairing known orphan remote migration history (if present)..."
   $SUPABASE_CLI migration repair --status reverted "${ORPHAN_REMOTE_MIGRATIONS[@]}" --yes 2>/dev/null \
@@ -106,8 +110,17 @@ if [[ -n "${SUPABASE_DB_PASSWORD:-}" ]]; then
     echo "==> Migrations applied."
   else
     DB_PUSH_OK=0
-    echo "WARNING: db push failed (migration history drift?). Edge functions will still deploy." >&2
-    echo "         Ensuring email crons via direct SQL next." >&2
+    echo "WARNING: db push failed (migration history drift?). Applying idempotent mail/MCP migrations directly." >&2
+    for mig in \
+      "20261231120000_email_inbox_and_accounts.sql" \
+      "20261231140000_huly_tracker_and_mcp_oauth.sql" \
+      "20270101120000_universal_mail_providers_and_rules.sql"; do
+      if [[ -f "$REPO_DIR/supabase/migrations/$mig" ]]; then
+        echo "  - Applying $mig via db query..."
+        $SUPABASE_CLI db query --db-url "$SUPABASE_DB_URL" -f "$REPO_DIR/supabase/migrations/$mig" \
+          || echo "    WARNING: $mig direct apply returned non-zero (continuing)" >&2
+      fi
+    done
   fi
 
   # Belt-and-suspenders: always set digest Mon–Sat 09:30 IST + Friday leadership cron (idempotent).
@@ -177,7 +190,8 @@ echo "==> Deploying edge functions..."
 MCP_FUNCTIONS=(mcp-server mcp-oauth issue-mcp-token)
 GOOGLE_FUNCTIONS=(
   google-oauth-start google-oauth-callback google-disconnect google-calendar-sync
-  email-account-connect email-sync
+  microsoft-oauth-start microsoft-oauth-callback
+  email-account-connect email-sync email-send-reply
 )
 CORE_FUNCTIONS=(
   firebase-auth create-team-member delete-team-member register-organization
@@ -200,8 +214,13 @@ done
 
 for fn in "${GOOGLE_FUNCTIONS[@]}"; do
   echo "  - $fn"
-  deploy_function "$fn" || \
-    echo "    WARNING: $fn deploy failed (continuing)"
+  if [[ "$fn" == "google-oauth-callback" || "$fn" == "microsoft-oauth-callback" ]]; then
+    deploy_function "$fn" --no-verify-jwt || \
+      echo "    WARNING: $fn deploy failed (continuing)"
+  else
+    deploy_function "$fn" || \
+      echo "    WARNING: $fn deploy failed (continuing)"
+  fi
 done
 
 DIGEST_FN_OK=1

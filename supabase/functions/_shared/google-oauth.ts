@@ -75,10 +75,30 @@ export function requiredEnv(key: string): string {
   return value;
 }
 
-async function encryptionKey(): Promise<CryptoKey> {
-  const secret = requiredEnv("GOOGLE_TOKEN_ENCRYPTION_KEY");
+export function googleRedirectUri(): string {
+  const configured = Deno.env.get("GOOGLE_OAUTH_REDIRECT_URI")?.trim();
+  if (configured) return configured;
+  const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
+  if (!supabaseUrl) throw new Error("GOOGLE_OAUTH_REDIRECT_URI is not configured");
+  return `${supabaseUrl}/functions/v1/google-oauth-callback`;
+}
+
+async function deriveAesKey(secret: string): Promise<CryptoKey> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
   return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+function getExplicitEncryptionSecret(): string {
+  return (
+    Deno.env.get("GOOGLE_TOKEN_ENCRYPTION_KEY")?.trim() ||
+    Deno.env.get("EMAIL_TOKEN_ENCRYPTION_KEY")?.trim() ||
+    ""
+  );
+}
+
+function getServiceFallbackSecret(): string {
+  const serviceRole = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
+  return serviceRole ? `taskflow-mail-v1:${serviceRole}` : "";
 }
 
 function b64(bytes: Uint8Array): string {
@@ -94,27 +114,55 @@ function fromB64(value: string): Uint8Array {
 
 export async function encryptToken(token: string | null | undefined): Promise<string | null> {
   if (!token) return null;
+  const explicit = getExplicitEncryptionSecret();
+  const fallback = getServiceFallbackSecret();
+  const secret = explicit || fallback;
+  if (!secret) throw new Error("Encryption key material is not configured");
+
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await encryptionKey();
+  const key = await deriveAesKey(secret);
   const encrypted = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     key,
     new TextEncoder().encode(token),
   );
-  return `${b64(iv)}:${b64(new Uint8Array(encrypted))}`;
+  // Tag fallback-encrypted ciphertexts with `v1srv:` so adding a dedicated
+  // GOOGLE_TOKEN_ENCRYPTION_KEY later never breaks existing stored tokens.
+  const payload = `${b64(iv)}:${b64(new Uint8Array(encrypted))}`;
+  return explicit ? payload : `v1srv:${payload}`;
 }
 
 export async function decryptToken(ciphertext: string | null | undefined): Promise<string | null> {
   if (!ciphertext) return null;
-  const [ivB64, dataB64] = ciphertext.split(":");
+  const isFallbackTagged = ciphertext.startsWith("v1srv:");
+  const raw = isFallbackTagged ? ciphertext.slice("v1srv:".length) : ciphertext;
+  const [ivB64, dataB64] = raw.split(":");
   if (!ivB64 || !dataB64) throw new Error("Invalid encrypted token format");
-  const key = await encryptionKey();
-  const decrypted = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: fromB64(ivB64) },
-    key,
-    fromB64(dataB64),
-  );
-  return new TextDecoder().decode(decrypted);
+
+  const explicit = getExplicitEncryptionSecret();
+  const fallback = getServiceFallbackSecret();
+  const candidateSecrets = isFallbackTagged
+    ? [fallback, explicit].filter(Boolean)
+    : [explicit, fallback].filter(Boolean);
+  if (candidateSecrets.length === 0) {
+    throw new Error("Encryption key material is not configured");
+  }
+
+  let lastErr: unknown = null;
+  for (const secret of candidateSecrets) {
+    try {
+      const key = await deriveAesKey(secret);
+      const decrypted = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: fromB64(ivB64) },
+        key,
+        fromB64(dataB64),
+      );
+      return new TextDecoder().decode(decrypted);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Failed to decrypt stored token");
 }
 
 export async function exchangeCodeForTokens(code: string) {
@@ -125,7 +173,7 @@ export async function exchangeCodeForTokens(code: string) {
       code,
       client_id: requiredEnv("GOOGLE_OAUTH_CLIENT_ID"),
       client_secret: requiredEnv("GOOGLE_OAUTH_CLIENT_SECRET"),
-      redirect_uri: requiredEnv("GOOGLE_OAUTH_REDIRECT_URI"),
+      redirect_uri: googleRedirectUri(),
       grant_type: "authorization_code",
     }),
   });

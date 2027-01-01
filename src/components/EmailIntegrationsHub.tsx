@@ -13,10 +13,22 @@ import {
   Server,
   Sparkles,
   ExternalLink,
+  Send,
+  Zap,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,6 +42,8 @@ import {
 import { EMAIL_PROVIDER_PRESETS, type EmailAccount } from "@/lib/emailIntegration";
 import type { GoogleConnection } from "@/lib/googleIntegration";
 import type { UseEmailInboxResult } from "@/hooks/useEmailInbox";
+import { useProjects } from "@/hooks/useProjects";
+import { ComposeEmailDialog } from "@/components/ComposeEmailDialog";
 import { formatDateIST } from "@/lib/time";
 import { AiBrandIcon } from "@/components/AiBrandIcon";
 import { cn } from "@/lib/utils";
@@ -39,7 +53,7 @@ type FilterMode = "all" | "connected" | "available";
 
 interface EmailIntegrationsHubProps {
   emailInbox: UseEmailInboxResult;
-  onOpenConnectDialog: () => void;
+  onOpenConnectDialog: (presetId?: string) => void;
   googleConnection?: GoogleConnection | null;
   googleLoading?: boolean;
   googleSyncing?: boolean;
@@ -49,19 +63,10 @@ interface EmailIntegrationsHubProps {
   onDisconnectGoogle?: () => Promise<void>;
 }
 
-const GmailIcon = ({ className = "h-5 w-5" }: { className?: string }) => (
-  <svg className={className} viewBox="0 0 256 193" xmlns="http://www.w3.org/2000/svg" aria-hidden>
-    <path d="M58.182 192.05V93.14L27.507 65.077 0 49.504v125.091c0 9.658 7.825 17.455 17.455 17.455h40.727Z" fill="#4285F4" />
-    <path d="M197.818 192.05h40.727c9.659 0 17.455-7.826 17.455-17.455V49.504l-31.156 17.837-27.026 25.798v98.91Z" fill="#34A853" />
-    <path d="m58.182 93.14-4.174-38.647 4.174-36.989L128 69.868l69.818-52.364 4.669 33.738-4.669 41.898L128 145.504z" fill="#EA4335" />
-    <path d="M197.818 17.504V93.14L256 49.504V26.231c0-21.585-24.64-33.89-41.89-20.945l-16.292 12.218Z" fill="#FBBC04" />
-    <path d="m0 49.504 26.759 20.07L58.182 93.14V17.504L41.89 5.286C24.61-7.66 0 4.646 0 26.23v23.273Z" fill="#C5221F" />
-  </svg>
-);
-
 /**
- * 4-state Integrations Hub adapted from Huly Platform's
- * setting-resources/Integrations.svelte + IntegrationCard.svelte.
+ * Asana / Monday.com-style Email & Calendar Integrations Hub.
+ * Supports multi-account Gmail OAuth, Outlook / Microsoft 365 OAuth, any IMAP/SMTP server,
+ * direct Compose & Reply, and Email-to-Task automation recipes.
  */
 export function EmailIntegrationsHub({
   emailInbox,
@@ -75,17 +80,31 @@ export function EmailIntegrationsHub({
   onDisconnectGoogle,
 }: EmailIntegrationsHubProps) {
   const navigate = useNavigate();
+  const { projects } = useProjects();
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
   const [pendingDisconnect, setPendingDisconnect] = useState<EmailAccount | null>(null);
+  const [composeOpen, setComposeOpen] = useState(false);
+
+  // Email-to-Task Automation Rule form state (Monday.com / Asana recipe style)
+  const [ruleName, setRuleName] = useState("");
+  const [ruleFrom, setRuleFrom] = useState("");
+  const [ruleSubject, setRuleSubject] = useState("");
+  const [ruleProjectId, setRuleProjectId] = useState<string>("none");
+  const [rulePriority, setRulePriority] = useState<"low" | "medium" | "high" | "urgent">("high");
+  const [savingRule, setSavingRule] = useState(false);
 
   const handleSyncOne = async (account: EmailAccount) => {
     setSyncingAccountId(account.id);
     try {
       const res = await emailInbox.syncNow(account.id);
+      const taskNote =
+        res.tasksCreated && res.tasksCreated > 0
+          ? ` (${res.tasksCreated} task${res.tasksCreated === 1 ? "" : "s"} auto-created)`
+          : "";
       toast.success(
         res.synced > 0
-          ? `Synced ${res.synced} message${res.synced === 1 ? "" : "s"} from ${account.email_address}`
+          ? `Synced ${res.synced} message${res.synced === 1 ? "" : "s"} from ${account.email_address}${taskNote}`
           : `${account.email_address} is up to date`,
       );
     } catch (err) {
@@ -104,6 +123,56 @@ export function EmailIntegrationsHub({
     } finally {
       setPendingDisconnect(null);
     }
+  };
+
+  const handleCreateRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ruleFrom.trim() && !ruleSubject.trim()) {
+      toast.error("Add a sender filter or subject keyword so the rule knows which emails to match.");
+      return;
+    }
+    setSavingRule(true);
+    try {
+      const fallbackName =
+        ruleName.trim() ||
+        (ruleSubject.trim()
+          ? `Subject "${ruleSubject.trim()}" to Task`
+          : `From "${ruleFrom.trim()}" to Task`);
+      await emailInbox.createRule({
+        name: fallbackName,
+        matchFrom: ruleFrom.trim(),
+        matchSubject: ruleSubject.trim(),
+        projectId: ruleProjectId === "none" ? null : ruleProjectId,
+        defaultPriority: rulePriority,
+        autoAssignSelf: true,
+      });
+      setRuleName("");
+      setRuleFrom("");
+      setRuleSubject("");
+      toast.success("Email-to-Task automation rule created");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save rule");
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
+  const renderProviderIcon = (provider: EmailAccount["provider"]) => {
+    if (provider === "gmail_oauth") return <AiBrandIcon brand="google" size={18} />;
+    if (provider === "outlook_oauth") return <AiBrandIcon brand="microsoft" size={18} />;
+    return <Server className="h-4 w-4 text-primary" />;
+  };
+
+  const renderProviderSubtitle = (acc: EmailAccount) => {
+    if (acc.provider === "gmail_oauth") {
+      return acc.auth_mode === "firebase_popup"
+        ? "Gmail · Connected via Google"
+        : "Gmail OAuth · Incremental History sync";
+    }
+    if (acc.provider === "outlook_oauth") {
+      return "Outlook / Microsoft 365 · Graph Delta sync";
+    }
+    return `IMAP · ${acc.imap_host || "custom"}:${acc.imap_port || 993}${acc.smtp_host ? " · SMTP enabled" : ""}`;
   };
 
   const renderStatusPill = (acc: EmailAccount) => {
@@ -132,8 +201,8 @@ export function EmailIntegrationsHub({
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-success">
-        <CheckCircle2 className="h-3 w-3" />
+      <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-foreground">
+        <CheckCircle2 className="h-3 w-3 text-success" />
         Connected
       </span>
     );
@@ -141,15 +210,16 @@ export function EmailIntegrationsHub({
 
   const showConnected = filterMode === "all" || filterMode === "connected";
   const showAvailable = filterMode === "all" || filterMode === "available";
+  const projectNameById = new Map(projects.map((p) => [p.id, p.name]));
 
   return (
-    <div className="space-y-5">
-      {/* Header + Huly-style segmented filter switcher */}
+    <div className="space-y-5" data-testid="email-integrations-hub">
+      {/* Header + Filter switcher + Quick actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-foreground">Email & Workspace Integrations</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Connect Gmail or IMAP accounts to sync messages into Inbox, reply, and turn emails into tasks.
+            Connect Gmail, Outlook / Microsoft 365, or any IMAP/SMTP mailbox to sync inbox, reply, compose, and automate tasks.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -172,9 +242,26 @@ export function EmailIntegrationsHub({
               </button>
             ))}
           </div>
-          <Button size="sm" className="h-8 text-xs" onClick={onOpenConnectDialog}>
+          {emailInbox.accounts.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs cursor-pointer"
+              data-testid="hub-compose-email-btn"
+              onClick={() => setComposeOpen(true)}
+            >
+              <Send className="h-3.5 w-3.5 mr-1" />
+              Compose
+            </Button>
+          )}
+          <Button
+            size="sm"
+            className="h-8 text-xs cursor-pointer"
+            data-testid="hub-connect-email-btn"
+            onClick={() => onOpenConnectDialog()}
+          >
             <Plus className="h-3.5 w-3.5 mr-1" />
-            Connect account
+            Connect mail
           </Button>
         </div>
       </div>
@@ -182,15 +269,9 @@ export function EmailIntegrationsHub({
       {emailInbox.backendMode === "local_preview" && (
         <div className="rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2.5 flex items-start gap-2.5 text-xs">
           <Sparkles className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-          <div className="space-y-0.5">
-            <p className="font-semibold text-foreground">Localhost preview email store active</p>
-            <p className="text-muted-foreground leading-relaxed">
-              Remote Supabase tables (<code className="font-mono text-[11px]">user_email_accounts</code>,{" "}
-              <code className="font-mono text-[11px]">inbox_emails</code>) are staged in migration{" "}
-              <code className="font-mono text-[11px]">20261231120000_email_inbox_and_accounts.sql</code>.
-              You can test connecting accounts, syncing, reading, and replying locally now; once approved, pushing the migration enables live multi-device Supabase sync automatically.
-            </p>
-          </div>
+          <p className="text-muted-foreground leading-relaxed">
+            <strong className="text-foreground">Preview mailbox store active:</strong> Connect a demo Gmail or Outlook account to test syncing, replying, composing, and email-to-task rules locally.
+          </p>
         </div>
       )}
 
@@ -198,12 +279,12 @@ export function EmailIntegrationsHub({
       {showConnected && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <p className="section-label">Connected Email Accounts ({emailInbox.accounts.length})</p>
+            <p className="section-label">Connected Mailboxes ({emailInbox.accounts.length})</p>
             {emailInbox.accounts.length > 0 && (
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 text-xs text-muted-foreground"
+                className="h-7 text-xs text-muted-foreground cursor-pointer"
                 disabled={emailInbox.syncing}
                 onClick={async () => {
                   try {
@@ -227,16 +308,40 @@ export function EmailIntegrationsHub({
                   <Mail className="h-5 w-5 text-muted-foreground" />
                 </div>
                 <div>
-                  <p className="text-sm font-medium text-foreground">No email accounts connected yet</p>
+                  <p className="text-sm font-medium text-foreground">Connect your first mailbox</p>
                   <p className="text-xs text-muted-foreground">
-                    Connect Gmail (OAuth) or any IMAP mailbox to view and triage messages inside Inbox.
+                    Link Gmail, Outlook / Microsoft 365, Zoho, or any work email in under 30 seconds.
                   </p>
                 </div>
               </div>
-              <Button size="sm" variant="outline" className="h-8 text-xs shrink-0" onClick={onOpenConnectDialog}>
-                <Plus className="h-3.5 w-3.5 mr-1" />
-                Connect email
-              </Button>
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs cursor-pointer"
+                  onClick={() => onOpenConnectDialog("gmail_oauth")}
+                >
+                  <AiBrandIcon brand="google" size={14} className="mr-1.5" />
+                  Gmail
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs cursor-pointer"
+                  onClick={() => onOpenConnectDialog("outlook_oauth")}
+                >
+                  <AiBrandIcon brand="microsoft" size={14} className="mr-1.5" />
+                  Outlook
+                </Button>
+                <Button
+                  size="sm"
+                  className="h-8 text-xs cursor-pointer"
+                  onClick={() => onOpenConnectDialog()}
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1" />
+                  Any Email
+                </Button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -249,11 +354,7 @@ export function EmailIntegrationsHub({
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
                       <div className="h-10 w-10 rounded-lg bg-card border flex items-center justify-center shrink-0">
-                        {acc.provider === "gmail_oauth" ? (
-                          <GmailIcon className="h-5 w-5" />
-                        ) : (
-                          <Server className="h-4 w-4 text-primary" />
-                        )}
+                        {renderProviderIcon(acc.provider)}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -266,9 +367,7 @@ export function EmailIntegrationsHub({
                           {acc.email_address}
                         </p>
                         <p className="text-[11px] text-muted-foreground mt-1">
-                          {acc.provider === "gmail_oauth"
-                            ? "Gmail OAuth · Incremental History sync"
-                            : `IMAP · ${acc.imap_host || "custom"}:${acc.imap_port || 993}`}
+                          {renderProviderSubtitle(acc)}
                         </p>
                       </div>
                     </div>
@@ -313,7 +412,7 @@ export function EmailIntegrationsHub({
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-7 px-2 text-xs"
+                        className="h-7 px-2 text-xs cursor-pointer"
                         onClick={() => void handleSyncOne(acc)}
                         disabled={syncingAccountId === acc.id || emailInbox.syncing}
                       >
@@ -328,7 +427,7 @@ export function EmailIntegrationsHub({
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-7 px-2 text-xs"
+                        className="h-7 px-2 text-xs cursor-pointer"
                         onClick={() => navigate("/inbox")}
                       >
                         <Inbox className="h-3 w-3 mr-1" />
@@ -337,7 +436,7 @@ export function EmailIntegrationsHub({
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                        className="h-7 w-7 text-muted-foreground hover:text-destructive cursor-pointer"
                         title="Disconnect account"
                         aria-label={`Disconnect ${acc.email_address}`}
                         onClick={() => setPendingDisconnect(acc)}
@@ -351,7 +450,154 @@ export function EmailIntegrationsHub({
             </div>
           )}
 
-          {/* Existing Google Calendar integration card (preserved & upgraded) */}
+          {/* Asana / Monday.com Email-to-Task Automation Recipes */}
+          <div className="rounded-lg border bg-background/60 p-4 space-y-3" data-testid="email-automation-rules">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <span className="h-7 w-7 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <Zap className="h-3.5 w-3.5" />
+                </span>
+                <div>
+                  <h3 className="text-xs font-semibold text-foreground">
+                    Email-to-Task Automation Rules
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Automatically turn matching incoming emails into assigned TaskFlow tasks (like Asana & Monday.com recipes).
+                  </p>
+                </div>
+              </div>
+              <Badge variant="outline" className="text-[10px]">
+                {emailInbox.rules.filter((r) => r.enabled).length} active
+              </Badge>
+            </div>
+
+            <form
+              onSubmit={handleCreateRule}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.2fr_1.2fr_1.1fr_0.8fr_auto] gap-2 items-end rounded-md border border-border/70 bg-muted/25 p-3"
+            >
+              <div className="space-y-1">
+                <Label htmlFor="rule-from" className="text-[11px]">
+                  When sender contains
+                </Label>
+                <Input
+                  id="rule-from"
+                  value={ruleFrom}
+                  onChange={(e) => setRuleFrom(e.target.value)}
+                  placeholder="@client.com or finance@"
+                  className="h-8 text-xs bg-background"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rule-subject" className="text-[11px]">
+                  And / or subject contains
+                </Label>
+                <Input
+                  id="rule-subject"
+                  value={ruleSubject}
+                  onChange={(e) => setRuleSubject(e.target.value)}
+                  placeholder="Invoice, Urgent, SLA"
+                  className="h-8 text-xs bg-background"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rule-project" className="text-[11px]">
+                  Create task in project
+                </Label>
+                <Select value={ruleProjectId} onValueChange={setRuleProjectId}>
+                  <SelectTrigger id="rule-project" className="h-8 text-xs bg-background">
+                    <SelectValue placeholder="General / No project" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">General (My Tasks)</SelectItem>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rule-priority" className="text-[11px]">
+                  Priority
+                </Label>
+                <Select
+                  value={rulePriority}
+                  onValueChange={(v) => setRulePriority(v as "low" | "medium" | "high" | "urgent")}
+                >
+                  <SelectTrigger id="rule-priority" className="h-8 text-xs bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="urgent">P0 Urgent</SelectItem>
+                    <SelectItem value="high">P1 High</SelectItem>
+                    <SelectItem value="medium">P2 Medium</SelectItem>
+                    <SelectItem value="low">P3 Low</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                type="submit"
+                size="sm"
+                className="h-8 text-xs cursor-pointer"
+                disabled={savingRule}
+              >
+                <Plus className="h-3.5 w-3.5 mr-1" />
+                Add rule
+              </Button>
+            </form>
+
+            {emailInbox.rules.length > 0 && (
+              <div className="divide-y divide-border/60 rounded-md border border-border/70 bg-card overflow-hidden">
+                {emailInbox.rules.map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground truncate">{rule.name}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {[
+                          rule.match_from ? `From "${rule.match_from}"` : null,
+                          rule.match_subject ? `Subject "${rule.match_subject}"` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" + ")}{" "}
+                        → {rule.project_id ? projectNameById.get(rule.project_id) || "Project" : "My Tasks"} ·{" "}
+                        {rule.default_priority} · {rule.triggered_count} created
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Switch
+                        checked={rule.enabled}
+                        onCheckedChange={(v) => {
+                          void emailInbox.toggleRule(rule.id, v).catch((err) => {
+                            toast.error(err instanceof Error ? err.message : "Could not update rule");
+                          });
+                        }}
+                        aria-label={`Toggle rule ${rule.name}`}
+                      />
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-destructive cursor-pointer"
+                        aria-label={`Delete rule ${rule.name}`}
+                        onClick={() => {
+                          void emailInbox.deleteRule(rule.id).catch((err) => {
+                            toast.error(err instanceof Error ? err.message : "Could not delete rule");
+                          });
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Existing Google Calendar integration card */}
           {onConnectGoogleCalendar && (
             <div className="rounded-lg border bg-background/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3 min-w-0">
@@ -362,14 +608,14 @@ export function EmailIntegrationsHub({
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="text-sm font-semibold text-foreground">Google Calendar</p>
                     {googleConnection && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-success">
-                        <CheckCircle2 className="h-3 w-3" />
+                      <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-foreground">
+                        <CheckCircle2 className="h-3 w-3 text-success" />
                         Connected
                       </span>
                     )}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Sync meetings into TaskFlow Calendar. Connecting Google Workspace also enables Gmail inbox sync.
+                    Sync meetings into TaskFlow Calendar alongside your connected mailboxes.
                   </p>
                   {googleConnection && (
                     <p className="text-[11px] text-muted-foreground font-mono-num">
@@ -386,7 +632,7 @@ export function EmailIntegrationsHub({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-8 text-xs"
+                      className="h-8 text-xs cursor-pointer"
                       onClick={() => void onSyncGoogleCalendar?.()}
                       disabled={googleSyncing || googleLoading}
                     >
@@ -396,7 +642,7 @@ export function EmailIntegrationsHub({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-8 text-xs"
+                      className="h-8 text-xs cursor-pointer"
                       onClick={() => void onDisconnectGoogle?.()}
                       disabled={googleDisconnecting}
                     >
@@ -408,7 +654,7 @@ export function EmailIntegrationsHub({
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-8 text-xs"
+                    className="h-8 text-xs cursor-pointer"
                     onClick={() => void onConnectGoogleCalendar()}
                     disabled={googleLoading}
                   >
@@ -422,12 +668,14 @@ export function EmailIntegrationsHub({
         </div>
       )}
 
-      {/* Available Email Providers Grid (Huly IntegrationCard grid) */}
+      {/* Available Email Providers Grid */}
       {showAvailable && (
         <div className="space-y-2.5">
-          <p className="section-label">Available Email Connectors</p>
+          <p className="section-label">Available Mail Providers</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {EMAIL_PROVIDER_PRESETS.map((preset) => (
+            {EMAIL_PROVIDER_PRESETS.filter(
+              (p) => p.id !== "gmail_imap" && p.id !== "outlook_imap",
+            ).map((preset) => (
               <div
                 key={preset.id}
                 className="rounded-lg border bg-card p-3.5 flex flex-col justify-between gap-3 hover:border-primary/40 transition-colors"
@@ -447,7 +695,9 @@ export function EmailIntegrationsHub({
                       <p className="text-xs font-semibold text-foreground truncate">{preset.name}</p>
                     </div>
                     <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-5 shrink-0">
-                      {preset.provider === "gmail_oauth" ? "OAuth 2.0" : "TLS IMAP"}
+                      {preset.provider === "gmail_oauth" || preset.provider === "outlook_oauth"
+                        ? "OAuth 2.0"
+                        : "IMAP + SMTP"}
                     </Badge>
                   </div>
                   <p className="text-[11px] text-muted-foreground leading-relaxed">{preset.description}</p>
@@ -456,16 +706,23 @@ export function EmailIntegrationsHub({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="w-full h-8 text-xs"
-                  onClick={onOpenConnectDialog}
+                  className="w-full h-8 text-xs cursor-pointer"
+                  onClick={() => onOpenConnectDialog(preset.id)}
                 >
-                  Configure
+                  Connect
                 </Button>
               </div>
             ))}
           </div>
         </div>
       )}
+
+      <ComposeEmailDialog
+        open={composeOpen}
+        onOpenChange={setComposeOpen}
+        accounts={emailInbox.accounts}
+        onSend={emailInbox.composeEmail}
+      />
 
       <AlertDialog open={!!pendingDisconnect} onOpenChange={(o) => !o && setPendingDisconnect(null)}>
         <AlertDialogContent>

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import McpOAuthAuthorizePage from "@/pages/McpOAuthAuthorizePage";
+import { McpTokensPanel } from "@/components/McpTokensPanel";
 
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({
@@ -64,6 +65,15 @@ describe("Compact Animated OAuth Consent Card", () => {
     expect(
       screen.getByText(/https:\/\/chatgpt\.com\/connector_platform_oauth_redirect\?code=tfp_code_preview_s256_ok/),
     ).toBeInTheDocument();
+  });
+
+  it("renders McpTokensPanel cleanly without ReferenceErrors and displays branded HTTPS /mcp URL", () => {
+    render(
+      <MemoryRouter>
+        <McpTokensPanel previewMode={true} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByDisplayValue("https://task.youthnic.shop/mcp")).toBeInTheDocument();
   });
 });
 

@@ -81,3 +81,7 @@ project_id = "nekdjoquirhecmejuoba"
     verify_jwt = true
   [functions.email-send-reply]
     verify_jwt = true
+  [functions.microsoft-oauth-start]
+    verify_jwt = true
+  [functions.microsoft-oauth-callback]
+    verify_jwt = false

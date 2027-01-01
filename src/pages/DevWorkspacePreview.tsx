@@ -524,6 +524,7 @@ function DevWorkspaceInner({
   setShowSearch,
   showConnectEmail,
   setShowConnectEmail,
+  connectEmailPresetId,
 }: {
   surface: PreviewSurface;
   setSurface: (s: PreviewSurface) => void;
@@ -533,6 +534,7 @@ function DevWorkspaceInner({
   setShowSearch: (v: boolean) => void;
   showConnectEmail: boolean;
   setShowConnectEmail: (v: boolean) => void;
+  connectEmailPresetId: string | null;
 }) {
   const { user } = useAuth();
   const { projects: liveProjects } = useProjects(false);
@@ -1328,7 +1330,12 @@ function DevWorkspaceInner({
                   >
                     Email accounts
                   </Button>
-                  <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openConnectEmail}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => openConnectEmail()}
+                  >
                     Connect email
                   </Button>
                 </div>
@@ -1412,8 +1419,10 @@ function DevWorkspaceInner({
       <ConnectEmailAccountDialog
         open={showConnectEmail}
         onOpenChange={setShowConnectEmail}
+        initialPresetId={connectEmailPresetId}
         backendMode={emailInbox.backendMode}
         onConnectGmailOAuth={emailInbox.connectGmailOAuth}
+        onConnectOutlookOAuth={emailInbox.connectOutlookOAuth}
         onConnectImap={emailInbox.connectImap}
         onConnectPreviewMailbox={emailInbox.connectPreviewMailbox}
         onAfterConnect={() => emailInbox.refresh()}
@@ -1471,6 +1480,12 @@ export default function DevWorkspacePreview() {
   const [showNewTask, setShowNewTask] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showConnectEmail, setShowConnectEmail] = useState(false);
+  const [connectEmailPresetId, setConnectEmailPresetId] = useState<string | null>(null);
+
+  const handleOpenConnectEmail = (presetId?: string) => {
+    setConnectEmailPresetId(typeof presetId === "string" ? presetId : null);
+    setShowConnectEmail(true);
+  };
 
   const setSurface = (next: PreviewSurface) => {
     setSurfaceState(next);
@@ -1504,7 +1519,7 @@ export default function DevWorkspacePreview() {
     <WorkspaceNavProvider
       onNewTask={() => setShowNewTask(true)}
       onSearch={() => setShowSearch(true)}
-      onConnectEmail={() => setShowConnectEmail(true)}
+      onConnectEmail={handleOpenConnectEmail}
       previewUserId="dev-preview-user"
       moduleOverride={initialModule}
       onSelectModuleOverride={handleSelectModule}
@@ -1518,6 +1533,7 @@ export default function DevWorkspacePreview() {
         setShowSearch={setShowSearch}
         showConnectEmail={showConnectEmail}
         setShowConnectEmail={setShowConnectEmail}
+        connectEmailPresetId={connectEmailPresetId}
       />
     </WorkspaceNavProvider>
   );

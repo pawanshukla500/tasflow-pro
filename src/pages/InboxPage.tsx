@@ -19,6 +19,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Keyboard,
+  PenSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +34,7 @@ import {
 import { useWorkspaceNav } from "@/contexts/WorkspaceNavContext";
 import { useInAppNotifications, type InAppNotification } from "@/hooks/useInAppNotifications";
 import { EmailMessageReader } from "@/components/EmailMessageReader";
+import { ComposeEmailDialog } from "@/components/ComposeEmailDialog";
 import { TeamChatPanel } from "@/components/TeamChatPanel";
 import CreateTaskModal from "@/components/CreateTaskModal";
 import type { InboxEmail } from "@/lib/emailIntegration";
@@ -85,25 +87,33 @@ const InboxPage = () => {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
   const [taskFromEmail, setTaskFromEmail] = useState<InboxEmail | null>(null);
+  const [composeOpen, setComposeOpen] = useState(false);
   const listContainerRef = useRef<HTMLDivElement>(null);
 
-  // Handle Google/Gmail OAuth callback query params cleanly
+  // Handle Google/Gmail and Microsoft/Outlook OAuth callback query params cleanly
   useEffect(() => {
     const gmailStatus = searchParams.get("gmail");
     const googleStatus = searchParams.get("google");
+    const outlookStatus = searchParams.get("outlook");
     const reason = searchParams.get("reason");
-    if (gmailStatus === "connected" || googleStatus === "connected") {
-      toast.success("Gmail connected. Syncing messages…");
+    if (gmailStatus === "connected" || googleStatus === "connected" || outlookStatus === "connected") {
+      toast.success(
+        outlookStatus === "connected"
+          ? "Outlook / Microsoft 365 connected. Syncing messages…"
+          : "Gmail connected. Syncing messages…",
+      );
       const next = new URLSearchParams(searchParams);
       next.delete("gmail");
       next.delete("google");
+      next.delete("outlook");
       next.delete("reason");
       setSearchParams(next, { replace: true });
       void emailInbox.syncNow().catch(() => {});
-    } else if (googleStatus === "error") {
+    } else if (googleStatus === "error" || outlookStatus === "error") {
       toast.error(reason ? `Email connection failed: ${reason}` : "Email connection failed");
       const next = new URLSearchParams(searchParams);
       next.delete("google");
+      next.delete("outlook");
       next.delete("reason");
       setSearchParams(next, { replace: true });
     }
@@ -356,6 +366,23 @@ const InboxPage = () => {
             <Button
               variant="ghost"
               size="icon"
+              className="h-8 w-8 text-muted-foreground hover:text-foreground cursor-pointer"
+              title="Compose email"
+              aria-label="Compose email"
+              data-testid="inbox-compose-btn"
+              onClick={() => {
+                if (emailInbox.accounts.length === 0) {
+                  openConnectEmail();
+                } else {
+                  setComposeOpen(true);
+                }
+              }}
+            >
+              <PenSquare className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
               className="h-8 w-8 text-muted-foreground hover:text-foreground"
               title="Sync email accounts"
               aria-label="Sync email accounts"
@@ -408,7 +435,7 @@ const InboxPage = () => {
                   <CheckCheck className="h-3.5 w-3.5 mr-2" />
                   Mark all read
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={openConnectEmail}>
+                <DropdownMenuItem onClick={() => openConnectEmail()}>
                   <Plus className="h-3.5 w-3.5 mr-2" />
                   Connect email account
                 </DropdownMenuItem>
@@ -863,12 +890,12 @@ const InboxPage = () => {
                 </h2>
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   {emailInbox.accounts.length === 0
-                    ? "Connect Gmail or an IMAP email account to sync incoming messages, reply in context, and convert emails into tracked tasks."
+                    ? "Connect Gmail, Outlook / Microsoft 365, Zoho, or any IMAP/SMTP mailbox to sync incoming messages, reply in context, and convert emails into tracked tasks."
                     : "Pick any email or activity update on the left, or press ↑ / ↓ to triage with your keyboard."}
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 flex-wrap">
-                <Button size="sm" onClick={openConnectEmail}>
+                <Button size="sm" onClick={() => openConnectEmail()}>
                   <Plus className="h-3.5 w-3.5 mr-1.5" />
                   Connect email account
                 </Button>
@@ -908,6 +935,13 @@ const InboxPage = () => {
           }}
         />
       )}
+      <ComposeEmailDialog
+        open={composeOpen}
+        onOpenChange={setComposeOpen}
+        accounts={emailInbox.accounts}
+        defaultAccountId={inboxFilter.accountId}
+        onSend={emailInbox.composeEmail}
+      />
     </div>
   );
 };

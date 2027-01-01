@@ -31,7 +31,7 @@ interface WorkspaceNavContextValue {
   selectModule: (moduleId: PrimaryModuleId, defaultPath: string) => void;
   openNewTask: () => void;
   openSearch: () => void;
-  openConnectEmail: () => void;
+  openConnectEmail: (presetId?: string) => void;
   inboxFilter: InboxFilterState;
   setInboxFilter: (patch: Partial<InboxFilterState>) => void;
   totalInboxUnread: number;
@@ -47,7 +47,7 @@ interface WorkspaceNavProviderProps {
   children: ReactNode;
   onNewTask: () => void;
   onSearch: () => void;
-  onConnectEmail: () => void;
+  onConnectEmail: (presetId?: string) => void;
   /** Optional overrides for DEV preview routes without auth */
   previewUserId?: string;
   moduleOverride?: PrimaryModuleId;

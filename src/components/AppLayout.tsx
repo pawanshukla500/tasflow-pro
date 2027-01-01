@@ -23,6 +23,7 @@ function AppShellInner({
   setShowSearch,
   showConnectEmail,
   setShowConnectEmail,
+  connectEmailPresetId,
 }: {
   showNewTask: boolean;
   setShowNewTask: (v: boolean) => void;
@@ -30,6 +31,7 @@ function AppShellInner({
   setShowSearch: (v: boolean) => void;
   showConnectEmail: boolean;
   setShowConnectEmail: (v: boolean) => void;
+  connectEmailPresetId: string | null;
 }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [rightInboxOpen, setRightInboxOpen] = useState(false);
@@ -138,8 +140,10 @@ function AppShellInner({
       <ConnectEmailAccountDialog
         open={showConnectEmail}
         onOpenChange={setShowConnectEmail}
+        initialPresetId={connectEmailPresetId}
         backendMode={emailInbox.backendMode}
         onConnectGmailOAuth={emailInbox.connectGmailOAuth}
+        onConnectOutlookOAuth={emailInbox.connectOutlookOAuth}
         onConnectImap={emailInbox.connectImap}
         onConnectPreviewMailbox={emailInbox.connectPreviewMailbox}
         onAfterConnect={() => emailInbox.refresh()}
@@ -152,6 +156,12 @@ const AppLayout = () => {
   const [showNewTask, setShowNewTask] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showConnectEmail, setShowConnectEmail] = useState(false);
+  const [connectEmailPresetId, setConnectEmailPresetId] = useState<string | null>(null);
+
+  const handleOpenConnectEmail = useCallback((presetId?: string) => {
+    setConnectEmailPresetId(typeof presetId === "string" ? presetId : null);
+    setShowConnectEmail(true);
+  }, []);
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -169,7 +179,7 @@ const AppLayout = () => {
     <WorkspaceNavProvider
       onNewTask={() => setShowNewTask(true)}
       onSearch={() => setShowSearch(true)}
-      onConnectEmail={() => setShowConnectEmail(true)}
+      onConnectEmail={handleOpenConnectEmail}
     >
       <AppShellInner
         showNewTask={showNewTask}
@@ -178,6 +188,7 @@ const AppLayout = () => {
         setShowSearch={setShowSearch}
         showConnectEmail={showConnectEmail}
         setShowConnectEmail={setShowConnectEmail}
+        connectEmailPresetId={connectEmailPresetId}
       />
     </WorkspaceNavProvider>
   );
