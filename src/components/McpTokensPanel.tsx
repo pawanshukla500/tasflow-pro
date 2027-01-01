@@ -40,6 +40,7 @@ import {
   mcpOAuthEndpoints,
   mcpProbeUrl,
   mcpServerUrl,
+  resolveMcpCopy,
   revokeMcpOAuthConnection,
   revokeMcpToken,
 } from "@/lib/mcpTokens";
@@ -331,19 +332,19 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
       {pingDetail && (
         <div
           className={cn(
-            "flex items-center gap-2 rounded-md border px-3 py-2 text-xs",
+            "flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-xs",
             pingState === "ok"
-              ? "border-success/30 bg-success/10 text-success"
+              ? "border-success/30 bg-success/10 text-foreground"
               : "border-destructive/30 bg-destructive/10 text-destructive",
           )}
         >
           {pingState === "ok" ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
           ) : (
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           )}
-          <code className="font-mono">{url}</code>
-          <span className="ml-auto">{pingDetail}</span>
+          <code className="font-mono min-w-0 break-all">{url}</code>
+          <span className="ml-auto text-muted-foreground">{pingDetail}</span>
         </div>
       )}
 
@@ -486,7 +487,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
 
             <ol className="text-xs text-muted-foreground list-decimal pl-4 space-y-1.5">
               {activeOAuthMeta.steps.map((step, i) => (
-                <li key={i}>{step}</li>
+                <li key={i}>{resolveMcpCopy(step, oauthEndpoints.issuer)}</li>
               ))}
             </ol>
 
@@ -644,7 +645,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
 
             <ol className="text-xs text-muted-foreground list-decimal pl-4 space-y-1">
               {activeBotMeta.steps.map((step, idx) => (
-                <li key={idx}>{step}</li>
+                <li key={idx}>{resolveMcpCopy(step, oauthEndpoints.issuer)}</li>
               ))}
             </ol>
 
@@ -690,6 +691,7 @@ export function McpTokensPanel({ previewMode = false }: McpTokensPanelProps) {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="7">7 days</SelectItem>
                       <SelectItem value="30">30 days</SelectItem>
                       <SelectItem value="90">90 days</SelectItem>
                       <SelectItem value="365">1 year</SelectItem>

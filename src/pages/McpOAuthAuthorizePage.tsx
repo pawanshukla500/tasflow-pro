@@ -257,7 +257,7 @@ export default function McpOAuthAuthorizePage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-1.5">
               {scopeGroups.map((grp, idx) => (
                 <motion.div
                   key={grp.domain}
@@ -313,13 +313,13 @@ export default function McpOAuthAuthorizePage() {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
-                className="rounded-md border border-success/30 bg-success/10 px-3 py-2 space-y-1 text-[11px] text-success"
+                className="rounded-md border border-success/30 bg-success/10 px-3 py-2 space-y-1 text-[11px] text-foreground"
               >
-                <div className="flex items-center gap-1.5 font-medium">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                <div className="flex items-center gap-1.5 font-medium text-foreground">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />
                   <span>Connected (Preview code issued)</span>
                 </div>
-                <code className="block font-mono text-[10px] break-all text-foreground/80">
+                <code className="block font-mono text-[10px] break-all text-foreground/85">
                   {previewApprovedUrl}
                 </code>
               </motion.div>

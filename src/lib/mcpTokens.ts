@@ -46,18 +46,30 @@ const db = supabase as any;
 
 const CANONICAL_HTTPS_ORIGIN = "https://task.youthnic.shop";
 
+function readConfiguredAppUrl(): string {
+  if (typeof window !== "undefined") {
+    const runtime = window.__RUNTIME_ENV__?.VITE_APP_URL?.trim();
+    if (runtime) return runtime;
+  }
+  return (import.meta.env.VITE_APP_URL as string | undefined)?.trim() ?? "";
+}
+
 /**
  * Canonical HTTPS app origin used for public MCP & OAuth URLs.
- * Always resolves to an HTTPS domain (e.g. `https://task.youthnic.shop`) so external
- * AI platforms (ChatGPT, Claude, Grok, Hermes, OpenBot) receive a clean branded HTTPS URL.
+ * Uses only an explicitly configured HTTPS `VITE_APP_URL` (never arbitrary preview/Cloud Run
+ * hostnames from `window.location.origin`), falling back to `https://task.youthnic.shop` so
+ * copied snippets and instructions always reference the same canonical HTTPS endpoint.
  */
 export function mcpCanonicalOrigin(): string {
-  const configured = (env.appUrl || "").trim().replace(/\/$/, "");
+  const configured = readConfiguredAppUrl().replace(/\/$/, "");
   if (/^https:\/\//i.test(configured)) return configured;
-  if (typeof window !== "undefined" && /^https:\/\//i.test(window.location?.origin || "")) {
-    return window.location.origin.replace(/\/$/, "");
-  }
   return CANONICAL_HTTPS_ORIGIN;
+}
+
+/** Ensure static step copy always reflects the active canonical HTTPS MCP origin. */
+export function resolveMcpCopy(text: string, origin = mcpCanonicalOrigin()): string {
+  if (origin === CANONICAL_HTTPS_ORIGIN) return text;
+  return text.split(CANONICAL_HTTPS_ORIGIN).join(origin);
 }
 
 /** Public branded HTTPS MCP URL (e.g. `https://task.youthnic.shop/mcp`). */
