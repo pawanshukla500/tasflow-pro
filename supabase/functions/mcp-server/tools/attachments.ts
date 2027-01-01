@@ -1,4 +1,5 @@
 import { type McpTool, objectSchema, permissionError } from "./types.ts";
+import { assertCanViewTask, canDeleteTask, fetchTaskForRbac } from "./rbac.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 
@@ -10,16 +11,44 @@ function decodeBase64(b64: string): Uint8Array {
   return bytes;
 }
 
+function assertSafeAttachmentUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("source_url must be a valid HTTPS URL");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("source_url must use https://");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.)/.test(host)
+  ) {
+    throw new Error("source_url cannot target private or local network hosts");
+  }
+  return parsed;
+}
+
 export const attachmentTools: McpTool[] = [
   {
     name: "list_task_attachments",
-    description: "List files attached to a task (name + download URL).",
+    description: "List files attached to an accessible task (name + download URL).",
     inputSchema: objectSchema({ task_id: { type: "string" } }, ["task_id"]),
-    handler: async ({ client }, args) => {
+    handler: async ({ client, access }, args) => {
+      const taskId = String(args.task_id);
+      const task = await fetchTaskForRbac(client, taskId);
+      assertCanViewTask(access, task);
+
       const { data, error } = await client
         .from("task_attachments")
         .select("id, file_name, file_url, mime_type, size_bytes, uploaded_by, created_at")
-        .eq("task_id", String(args.task_id))
+        .eq("task_id", taskId)
         .order("created_at", { ascending: false });
       if (error) throw new Error(error.message);
       return data || [];
@@ -28,27 +57,33 @@ export const attachmentTools: McpTool[] = [
   {
     name: "add_task_attachment",
     description:
-      "Attach a file to a task. Provide either source_url (the server fetches it) or content_base64 " +
-      "(for AI-generated or small text files). Local-disk files can't be read by the AI — use a URL. " +
-      "Stored in Firebase Storage; metadata saved on the task.",
+      "Attach a file to an accessible task. Provide either a public https:// source_url or content_base64.",
     inputSchema: objectSchema(
       {
         task_id: { type: "string" },
         file_name: { type: "string", description: "Name to store, e.g. 'invoice.pdf'." },
-        source_url: { type: "string", description: "Public URL to fetch the file from." },
+        source_url: { type: "string", description: "Public HTTPS URL to fetch the file from." },
         content_base64: { type: "string", description: "Base64-encoded file bytes (alternative to source_url)." },
         mime_type: { type: "string", description: "Optional MIME type (e.g. text/csv, application/pdf)." },
       },
       ["task_id", "file_name"],
     ),
-    handler: async ({ client, accessToken, userId }, args) => {
+    handler: async ({ client, accessToken, userId, access }, args) => {
+      const taskId = String(args.task_id);
+      const task = await fetchTaskForRbac(client, taskId);
+      assertCanViewTask(access, task);
+
+      if (!accessToken) {
+        throw new Error("User session token unavailable for file upload");
+      }
+
       const fileName = String(args.file_name);
       const mime = args.mime_type ? String(args.mime_type) : "application/octet-stream";
 
-      // Obtain the file bytes.
       let blob: Blob;
       if (args.source_url) {
-        const res = await fetch(String(args.source_url));
+        const safeUrl = assertSafeAttachmentUrl(String(args.source_url));
+        const res = await fetch(safeUrl.toString());
         if (!res.ok) throw new Error(`Could not fetch source_url (HTTP ${res.status})`);
         blob = new Blob([new Uint8Array(await res.arrayBuffer())], {
           type: args.mime_type ? mime : (res.headers.get("content-type") || mime),
@@ -59,7 +94,6 @@ export const attachmentTools: McpTool[] = [
         throw new Error("Provide either source_url or content_base64");
       }
 
-      // Upload via the existing firebase-upload edge function (runs as this user).
       const form = new FormData();
       form.append("file", blob, fileName);
       form.append("filename", fileName);
@@ -72,11 +106,10 @@ export const attachmentTools: McpTool[] = [
       const up = await upRes.json().catch(() => ({}));
       if (!upRes.ok || !up?.url) throw new Error(up?.error || `Upload failed (HTTP ${upRes.status})`);
 
-      // Save metadata on the task (RLS enforces task access).
       const { data, error } = await client
         .from("task_attachments")
         .insert({
-          task_id: String(args.task_id),
+          task_id: taskId,
           file_name: fileName,
           file_url: up.url,
           file_path: up.path ?? null,
@@ -92,12 +125,34 @@ export const attachmentTools: McpTool[] = [
   },
   {
     name: "delete_task_attachment",
-    description: "Remove an attachment from a task (deletes the metadata record).",
+    description:
+      "Remove an attachment from a task (requires uploader, task creator, or Admin/Managing Director).",
     inputSchema: objectSchema({ attachment_id: { type: "string" } }, ["attachment_id"]),
-    handler: async ({ client }, args) => {
-      const { error } = await client.from("task_attachments").delete().eq("id", String(args.attachment_id));
+    handler: async ({ client, userId, access }, args) => {
+      const attachmentId = String(args.attachment_id);
+      const { data: att, error: fetchErr } = await client
+        .from("task_attachments")
+        .select("id, task_id, uploaded_by")
+        .eq("id", attachmentId)
+        .maybeSingle();
+      if (fetchErr) throw new Error(fetchErr.message);
+      if (!att) throw new Error("Attachment not found");
+
+      const task = await fetchTaskForRbac(client, att.task_id);
+      assertCanViewTask(access, task);
+      const permitted =
+        access.hasFullAccess ||
+        att.uploaded_by === userId ||
+        (task != null && canDeleteTask(access, task));
+      if (!permitted) {
+        throw new Error(
+          "Access denied: only the uploader, task creator, or Admin/Managing Director can delete this attachment.",
+        );
+      }
+
+      const { error } = await client.from("task_attachments").delete().eq("id", attachmentId);
       if (error) throw permissionError(error, "delete this attachment");
-      return { deleted: true, attachment_id: args.attachment_id };
+      return { deleted: true, attachment_id: attachmentId };
     },
   },
 ];

@@ -9,6 +9,7 @@ import {
   ListChecks,
   Trash2,
   User,
+  UserCheck,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -345,7 +346,7 @@ export function HulyIssueDetailPanel({
             <div className="space-y-1.5">
               <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
                 <User className="h-3 w-3" />
-                Assignees
+                Assigned to
               </span>
               {task.assignees?.length ? (
                 <div className="space-y-1">
@@ -366,6 +367,37 @@ export function HulyIssueDetailPanel({
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground">Unassigned</p>
+              )}
+            </div>
+
+            {/* Assigned by (Creator) */}
+            <div className="space-y-1.5" data-testid="issue-detail-assigned-by">
+              <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
+                <UserCheck className="h-3 w-3" />
+                Assigned by
+              </span>
+              {task.creator_name ? (
+                <div className="flex items-center gap-2 text-xs text-foreground">
+                  <span className="h-5 w-5 rounded-full bg-muted border border-border text-muted-foreground text-[10px] font-semibold flex items-center justify-center shrink-0">
+                    {task.creator_name
+                      .trim()
+                      .split(/\s+/)
+                      .map((p) => p[0])
+                      .join("")
+                      .slice(0, 2)
+                      .toUpperCase()}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-foreground">{task.creator_name}</p>
+                    {task.created_at && (
+                      <p className="text-[10px] font-mono-num text-muted-foreground">
+                        {formatDateIST(task.created_at)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">Unknown</p>
               )}
             </div>
 

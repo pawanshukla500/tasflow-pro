@@ -881,7 +881,9 @@
   }
   .huly-kanban-card-dragging {
     transform: rotate(-1.5deg) scale(1.02);
-    border-color: hsl(var(--primary) / 0.65);
+    border-color: hsl(var(--primary) / 0.7);
+    box-shadow: 0 20px 38px -12px hsl(222 45% 4% / 0.48), 0 0 0 1px hsl(var(--primary) / 0.25);
+    will-change: transform;
   }
 
   .animate-fade-in {

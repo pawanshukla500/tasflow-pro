@@ -1,4 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  closestCorners,
+  defaultDropAnimationSideEffects,
+  pointerWithin,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+  type DropAnimation,
+} from "@dnd-kit/core";
 import {
   Plus,
   MoreHorizontal,
@@ -6,9 +25,11 @@ import {
   ArrowRight,
   Trash2,
   User,
+  UserCheck,
   Building2,
   LayoutGrid,
   MessageSquare,
+  GripVertical,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -42,7 +63,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useAccessScope } from "@/hooks/useAccessScope";
 import { ScopeBanner } from "@/components/ScopeBanner";
 import { ProjectBadge } from "@/components/ProjectBadge";
-import { AssigneeDisplay, TaskPriorityBadge } from "@/components/task/TaskPresentation";
+import { AssigneeDisplay } from "@/components/task/TaskPresentation";
 import { useProjects } from "@/hooks/useProjects";
 import {
   allowedStatusesForUser,
@@ -66,6 +87,8 @@ const statusLabels = TASK_STATUS_LABELS;
 
 type TaskStatus = "todo" | "in_progress" | "pending_review" | "done" | "blocked";
 
+const INITIAL_COLUMN_WINDOW = 24;
+
 const columns: { status: TaskStatus; label: string; dot: string }[] = [
   { status: "todo", label: "To Do", dot: "bg-muted-foreground" },
   { status: "in_progress", label: "In Progress", dot: "bg-primary" },
@@ -81,6 +104,28 @@ const PRIORITY_PILL_STYLE: Record<string, { label: string; cls: string }> = {
   P3: { label: "Low", cls: "huly-pill-p3" },
 };
 
+const DROP_ANIMATION: DropAnimation = {
+  duration: 180,
+  easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+  sideEffects: defaultDropAnimationSideEffects({
+    styles: {
+      active: {
+        opacity: "0.35",
+      },
+    },
+  }),
+};
+
+/**
+ * Prefer direct pointer hit inside any column (instant highlight even on empty columns),
+ * falling back to closestCorners while crossing the gap between columns.
+ */
+const kanbanCollisionDetection: CollisionDetection = (args) => {
+  const pointerHits = pointerWithin(args);
+  if (pointerHits.length > 0) return pointerHits;
+  return closestCorners(args);
+};
+
 function boardTaskProgress(task: TaskRow): number | null {
   if (task.status === "done") return 100;
   if (
@@ -94,6 +139,413 @@ function boardTaskProgress(task: TaskRow): number | null {
   return null;
 }
 
+function normalizeColStatus(status: string): TaskStatus {
+  if (status === "in_review") return "pending_review";
+  if (
+    status === "todo" ||
+    status === "in_progress" ||
+    status === "pending_review" ||
+    status === "done" ||
+    status === "blocked"
+  ) {
+    return status;
+  }
+  return "todo";
+}
+
+interface BoardCardProps {
+  task: TaskRow;
+  today: string;
+  allowed: string[];
+  canDelete: boolean;
+  onInspect: (task: TaskRow) => void;
+  onEdit: (task: TaskRow) => void;
+  onStatusChange: (task: TaskRow, nextStatus: string) => void;
+  onDelete: (task: TaskRow) => void;
+  isOverlay?: boolean;
+  overlayHint?: { text: string; tone: "valid" | "blocked" } | null;
+}
+
+const BoardCardSurface = memo(function BoardCardSurface({
+  task,
+  today,
+  allowed,
+  canDelete,
+  onInspect,
+  onEdit,
+  onStatusChange,
+  onDelete,
+  isOverlay = false,
+  overlayHint = null,
+}: BoardCardProps) {
+  const isOverdue = Boolean(task.due_date && task.due_date < today && task.status !== "done");
+  const tier = taskPriorityToTier(task.priority);
+  const pillMeta = PRIORITY_PILL_STYLE[tier] || PRIORITY_PILL_STYLE.P2;
+  const prefix = task.project_name ? deriveProjectIdentifier(task.project_name) : "TSK";
+  const issueKey = formatIssueKey(prefix, task.id);
+  const pct = boardTaskProgress(task);
+  const assignedBy = task.creator_name || null;
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border border-border/75 bg-card p-3 space-y-2.5 select-none",
+        !isOverlay && "hover:border-primary/45 transition-colors duration-150",
+        isOverlay && "huly-kanban-card-dragging w-[256px] pointer-events-none",
+      )}
+    >
+      {isOverlay && overlayHint && (
+        <div
+          className={cn(
+            "flex items-center gap-1.5 rounded-md px-2 py-1 text-[10.5px] font-semibold -mt-0.5",
+            overlayHint.tone === "valid"
+              ? "bg-primary/15 text-primary border border-primary/30"
+              : "bg-destructive/15 text-destructive border border-destructive/30",
+          )}
+        >
+          <ArrowRight className="h-3 w-3 shrink-0" />
+          <span className="truncate">{overlayHint.text}</span>
+        </div>
+      )}
+
+      <div className="flex items-start justify-between gap-1.5">
+        <div className="flex items-start gap-1 min-w-0 flex-1">
+          {allowed.length > 0 && (
+            <GripVertical
+              className="h-3.5 w-3.5 mt-0.5 text-muted-foreground/45 shrink-0"
+              aria-hidden="true"
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => onInspect(task)}
+            className="flex-1 text-left text-[13px] font-medium text-foreground leading-snug line-clamp-2 hover:text-primary cursor-pointer"
+          >
+            {task.title}
+          </button>
+        </div>
+
+        {!isOverlay && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 -mr-1 text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                aria-label={`Actions for ${task.title}`}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" onPointerDown={(e) => e.stopPropagation()}>
+              <DropdownMenuItem onClick={() => onInspect(task)}>
+                Inspect issue
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onEdit(task)}>
+                <MessageSquare className="h-3.5 w-3.5 mr-2" />
+                Full editor & discussion
+              </DropdownMenuItem>
+              {allowed.filter((s) => s !== task.status).length > 0 && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>
+                    <ArrowRight className="h-3.5 w-3.5 mr-2" />
+                    Move to
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    {allowed
+                      .filter((s) => s !== task.status)
+                      .map((s) => (
+                        <DropdownMenuItem key={s} onClick={() => onStatusChange(task, s)}>
+                          <HulyStatusIcon status={s} className="mr-2" />
+                          {statusLabels[s] || s}
+                        </DropdownMenuItem>
+                      ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
+              {canDelete && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className="text-destructive" onClick={() => onDelete(task)}>
+                    <Trash2 className="h-3.5 w-3.5 mr-2" />
+                    Delete
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+
+      {/* Pastel Tag Pills */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className={cn(
+            "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold leading-tight",
+            pillMeta.cls,
+          )}
+        >
+          {tier} {pillMeta.label}
+        </span>
+        {task.department_name && (
+          <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground/85">
+            {task.department_name}
+          </span>
+        )}
+        {task.project_name && (
+          <ProjectBadge
+            name={task.project_name}
+            color={task.project_color}
+            icon={task.project_icon}
+          />
+        )}
+        {task.requires_review && (
+          <Badge
+            variant="outline"
+            className="text-[10px] h-4 px-1.5 font-normal border-warning/40 text-warning-ink bg-warning/10"
+          >
+            Review
+          </Badge>
+        )}
+      </div>
+
+      {/* Progress Ring + Issue Key */}
+      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        {pct !== null ? (
+          <>
+            <MiniProgressRing pct={pct} />
+            <span className="font-mono-num text-foreground/85">{pct}%</span>
+          </>
+        ) : (
+          <HulyStatusIcon status={task.status} />
+        )}
+        <span className="huly-mono-key text-[10.5px] ml-1">{issueKey}</span>
+      </div>
+
+      {/* Footer: Assigned To + Due Date + Assigned By */}
+      <div className="pt-2 border-t border-border/45 space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <AssigneeDisplay assignees={task.assignees} />
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {(task.comment_count ?? 0) > 0 && (
+              <button
+                type="button"
+                className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => onEdit(task)}
+                aria-label={`Open discussion for ${task.title}`}
+              >
+                <MessageSquare className="h-3 w-3" />
+                <span className="font-mono-num">{task.comment_count}</span>
+              </button>
+            )}
+            {task.due_date && (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 text-[10px] font-mono-num",
+                  isOverdue ? "text-destructive font-semibold" : "text-muted-foreground",
+                )}
+              >
+                <Calendar className="h-2.5 w-2.5" aria-hidden />
+                {formatDateIST(task.due_date)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {assignedBy && (
+          <div
+            className="flex items-center gap-1 text-[10.5px] text-muted-foreground"
+            data-testid={`board-card-assigned-by-${task.id}`}
+          >
+            <UserCheck className="h-3 w-3 shrink-0 text-muted-foreground/75" aria-hidden="true" />
+            <span className="truncate">
+              Assigned by <span className="font-medium text-foreground/85">{assignedBy}</span>
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+const DraggableBoardCard = memo(function DraggableBoardCard(props: BoardCardProps) {
+  const canDrag = props.allowed.length > 0;
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: props.task.id,
+    disabled: !canDrag,
+    data: { task: props.task },
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      {...(canDrag ? listeners : {})}
+      {...(canDrag ? attributes : {})}
+      className={cn(
+        "rounded-lg transition-opacity duration-150",
+        canDrag ? "touch-pan-y cursor-grab active:cursor-grabbing" : "cursor-pointer",
+        isDragging && "opacity-30 ring-1 ring-dashed ring-primary/45",
+      )}
+    >
+      <BoardCardSurface {...props} />
+    </div>
+  );
+});
+
+interface KanbanColumnProps {
+  col: { status: TaskStatus; label: string; dot: string };
+  tasks: TaskRow[];
+  visibleLimit: number;
+  onShowMore: (status: TaskStatus) => void;
+  onShowAll: (status: TaskStatus) => void;
+  onQuickAdd: (status: TaskStatus) => void;
+  activeTask: TaskRow | null;
+  canDropActive: boolean;
+  today: string;
+  userId?: string;
+  isAdminOrMD: boolean;
+  managedDepartments: string[];
+  onInspect: (task: TaskRow) => void;
+  onEdit: (task: TaskRow) => void;
+  onStatusChange: (task: TaskRow, nextStatus: string) => void;
+  onDelete: (task: TaskRow) => void;
+}
+
+const KanbanColumn = memo(function KanbanColumn({
+  col,
+  tasks,
+  visibleLimit,
+  onShowMore,
+  onShowAll,
+  onQuickAdd,
+  activeTask,
+  canDropActive,
+  today,
+  userId,
+  isAdminOrMD,
+  managedDepartments,
+  onInspect,
+  onEdit,
+  onStatusChange,
+  onDelete,
+}: KanbanColumnProps) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: col.status,
+    data: { status: col.status },
+  });
+
+  const isSourceCol = activeTask ? normalizeColStatus(activeTask.status) === col.status : false;
+  const showDropBanner = Boolean(activeTask && isOver && !isSourceCol);
+  const shownTasks = tasks.slice(0, visibleLimit);
+  const remaining = tasks.length - shownTasks.length;
+
+  return (
+    <div
+      ref={setNodeRef}
+      data-board-status={col.status}
+      className={cn(
+        "w-[272px] xl:flex-1 xl:min-w-[236px] shrink-0 flex flex-col rounded-lg border overflow-hidden transition-colors duration-150 bg-muted/25",
+        showDropBanner && canDropActive
+          ? "border-primary/60 ring-1 ring-inset ring-primary/35 bg-primary/[0.05]"
+          : showDropBanner && !canDropActive
+            ? "border-destructive/55 ring-1 ring-inset ring-destructive/30 bg-destructive/[0.04]"
+            : "border-border/70",
+      )}
+    >
+      {/* Huly Column Header */}
+      <div className="flex items-center gap-2 px-3 pt-2.5 pb-2 shrink-0">
+        <span aria-hidden="true" className={cn("h-2 w-2 rounded-full shrink-0", col.dot)} />
+        <p className="text-[12.5px] font-semibold text-foreground leading-tight truncate">
+          {col.label}
+        </p>
+        <span className="text-[11px] font-mono-num text-muted-foreground tabular-nums">
+          {tasks.length}
+        </span>
+      </div>
+
+      {/* Full-width Huly `+` quick-add bar */}
+      <div className="px-2 pb-2 shrink-0">
+        <button
+          type="button"
+          aria-label={`Add task to ${col.label}`}
+          onClick={() => onQuickAdd(col.status)}
+          className="w-full h-7 rounded-md border border-border/50 bg-muted/35 hover:bg-muted/70 text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors cursor-pointer"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {/* Drop Target Banner */}
+      {showDropBanner && (
+        <div className="px-2 pb-2 shrink-0">
+          <div
+            className={cn(
+              "rounded-md border border-dashed px-2.5 py-1.5 text-center text-[11px] font-medium",
+              canDropActive
+                ? "border-primary/55 bg-primary/10 text-primary"
+                : "border-destructive/50 bg-destructive/10 text-destructive",
+            )}
+          >
+            {canDropActive ? `Drop to move to ${col.label}` : "Not allowed for your role"}
+          </div>
+        </div>
+      )}
+
+      {/* Cards */}
+      <div className="flex-1 space-y-2.5 overflow-y-auto px-2 pb-2.5 min-h-[120px]">
+        {shownTasks.map((task) => (
+          <DraggableBoardCard
+            key={task.id}
+            task={task}
+            today={today}
+            allowed={allowedStatusesForUser(task, userId, isAdminOrMD, managedDepartments)}
+            canDelete={canDeleteTask(task, userId, isAdminOrMD)}
+            onInspect={onInspect}
+            onEdit={onEdit}
+            onStatusChange={onStatusChange}
+            onDelete={onDelete}
+          />
+        ))}
+
+        {remaining > 0 && (
+          <div className="flex items-center justify-between gap-1.5 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="flex-1 h-7 text-[11px] cursor-pointer"
+              onClick={() => onShowMore(col.status)}
+            >
+              Show {Math.min(remaining, INITIAL_COLUMN_WINDOW)} more ({remaining} left)
+            </Button>
+            {remaining > INITIAL_COLUMN_WINDOW && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-[11px] text-muted-foreground cursor-pointer"
+                onClick={() => onShowAll(col.status)}
+              >
+                All
+              </Button>
+            )}
+          </div>
+        )}
+
+        {tasks.length === 0 && !showDropBanner && (
+          <p className="text-[11px] text-muted-foreground/70 text-center py-8">No issues</p>
+        )}
+      </div>
+    </div>
+  );
+});
+
 type BoardViewMode = "user" | "department";
 
 const Board = () => {
@@ -101,17 +553,17 @@ const Board = () => {
   const { user, isAdminOrMD, managedDepartments, accessScope } = useAuth();
   const { filterBoardTasks, filterDepartments, filterProfiles } = useAccessScope();
   const queryClient = useQueryClient();
-  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
-  const pointerDragRef = useRef<{
-    taskId: string;
-    pointerId: number;
-    startX: number;
-    startY: number;
-    active: boolean;
-  } | null>(null);
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [overCol, setOverCol] = useState<TaskStatus | null>(null);
+  const [columnLimits, setColumnLimits] = useState<Record<TaskStatus, number>>({
+    todo: INITIAL_COLUMN_WINDOW,
+    in_progress: INITIAL_COLUMN_WINDOW,
+    pending_review: INITIAL_COLUMN_WINDOW,
+    done: INITIAL_COLUMN_WINDOW,
+    blocked: INITIAL_COLUMN_WINDOW,
+  });
   const [inspectTask, setInspectTask] = useState<TaskRow | null>(null);
   const [editingTask, setEditingTask] = useState<TaskRow | null>(null);
-  const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [createStatus, setCreateStatus] = useState<string>("todo");
   const [profiles, setProfiles] = useState<
@@ -123,6 +575,12 @@ const Board = () => {
   const [filterDeptId, setFilterDeptId] = useState("all");
   const [filterProjectId, setFilterProjectId] = useState("all");
   const { projects } = useProjects();
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } }),
+    useSensor(KeyboardSensor),
+  );
 
   const isLeadership = accessScope.hasFullAccess || accessScope.isManager || accessScope.isHR;
   const { metrics: myPerfMetrics } = usePerformance(user?.id ? [user.id] : undefined);
@@ -160,143 +618,138 @@ const Board = () => {
     filterProjectId,
   ]);
 
+  const tasksByColumn = useMemo(() => {
+    const map: Record<TaskStatus, TaskRow[]> = {
+      todo: [],
+      in_progress: [],
+      pending_review: [],
+      done: [],
+      blocked: [],
+    };
+    for (const t of tasks) {
+      map[normalizeColStatus(t.status)].push(t);
+    }
+    return map;
+  }, [tasks]);
+
+  const activeTask = useMemo(
+    () => (activeTaskId ? tasks.find((t) => t.id === activeTaskId) || null : null),
+    [activeTaskId, tasks],
+  );
+
   const liveInspectTask = useMemo(() => {
     if (!inspectTask) return null;
     return tasks.find((t) => t.id === inspectTask.id) || inspectTask;
   }, [inspectTask, tasks]);
 
   const today = todayIST();
-  const getTask = (id: string) => tasks.find((t) => t.id === id);
+  const managedList = useMemo(() => managedDepartments || [], [managedDepartments]);
 
-  const canMoveToStatus = (task: TaskRow, newStatus: string) =>
-    allowedStatusesForUser(task, user?.id, isAdminOrMD, managedDepartments || []).includes(
-      newStatus,
-    );
+  const canMoveToStatus = useCallback(
+    (task: TaskRow, newStatus: string) =>
+      allowedStatusesForUser(task, user?.id, isAdminOrMD, managedList).includes(newStatus),
+    [user?.id, isAdminOrMD, managedList],
+  );
 
-  const clearPointerDrag = () => {
-    pointerDragRef.current = null;
-    setDraggedTaskId(null);
-    setDragOverCol(null);
-  };
+  const handleStatusChange = useCallback(
+    async (task: TaskRow, newStatus: string) => {
+      if (!canMoveToStatus(task, newStatus)) {
+        toast.error("You are not allowed to move this task to that status");
+        return;
+      }
+      if (newStatus === "done" && task.due_date && task.due_date < today) {
+        toast.info("Late completion recorded and performance score updated.");
+      }
+      const err = await updateTaskStatus(task.id, newStatus);
+      if (err) return;
+      toast.success(`Moved to ${statusLabels[newStatus] || newStatus}`);
+    },
+    [canMoveToStatus, today, updateTaskStatus],
+  );
 
-  useEffect(() => {
-    const onBlur = () => clearPointerDrag();
-    window.addEventListener("blur", onBlur);
-    return () => window.removeEventListener("blur", onBlur);
+  const handleDragStart = useCallback((event: DragStartEvent) => {
+    setActiveTaskId(String(event.active.id));
   }, []);
 
-  const findColumnStatusAtPoint = (clientX: number, clientY: number): TaskStatus | null => {
-    if (typeof document.elementsFromPoint !== "function") return null;
-    const hit = document.elementsFromPoint(clientX, clientY);
-    for (const el of hit) {
-      const colAttr = (el as HTMLElement).dataset?.boardStatus as TaskStatus | undefined;
-      if (colAttr) return colAttr;
-    }
-    return null;
-  };
+  const handleDragOver = useCallback((event: DragOverEvent) => {
+    const nextOver = event.over?.id ? (String(event.over.id) as TaskStatus) : null;
+    setOverCol(nextOver);
+  }, []);
 
-  const handleCardPointerDown = (
-    e: React.PointerEvent<HTMLDivElement>,
-    task: TaskRow,
-    canDrag: boolean,
-  ) => {
-    // Let touch users scroll columns smoothly; touch status moves remain accessible via the card menu.
-    if (!canDrag || e.pointerType === "touch" || (e.pointerType === "mouse" && e.button !== 0)) return;
-    // Allow interactive buttons/menus inside the card to work normally on click/tap.
-    if ((e.target as HTMLElement | null)?.closest("button, a, input, [role='menuitem']")) {
-      return;
-    }
-    pointerDragRef.current = {
-      taskId: task.id,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      active: false,
-    };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      /* ignore if capture unavailable */
-    }
-  };
+  const handleDragCancel = useCallback(() => {
+    setActiveTaskId(null);
+    setOverCol(null);
+  }, []);
 
-  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = pointerDragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    if (!drag.active) {
-      if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
-      drag.active = true;
-      setDraggedTaskId(drag.taskId);
-    }
-    const over = findColumnStatusAtPoint(e.clientX, e.clientY);
-    setDragOverCol(over);
-  };
+  const handleDragEnd = useCallback(
+    async (event: DragEndEvent) => {
+      const draggedId = String(event.active.id);
+      const targetStatus = event.over?.id ? (String(event.over.id) as TaskStatus) : null;
+      setActiveTaskId(null);
+      setOverCol(null);
+      if (!targetStatus) return;
 
-  const handleCardPointerUp = async (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = pointerDragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    try {
-      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
+      const task = tasks.find((t) => t.id === draggedId);
+      if (!task) return;
+      if (normalizeColStatus(task.status) === targetStatus) return;
+
+      await handleStatusChange(task, targetStatus);
+    },
+    [tasks, handleStatusChange],
+  );
+
+  const handleUpdateTaskFields = useCallback(
+    async (
+      taskId: string,
+      patch: { title?: string; description?: string; priority?: string; due_date?: string | null },
+    ) => {
+      try {
+        const { error } = await supabase.from("tasks").update(patch).eq("id", taskId);
+        if (error) throw error;
+        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        toast.success("Issue updated");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Could not update issue");
       }
-    } catch {
-      /* ignore */
-    }
-    const wasActive = drag.active;
-    const taskId = drag.taskId;
-    clearPointerDrag();
-    if (!wasActive) return;
+    },
+    [queryClient],
+  );
 
-    const newStatus = findColumnStatusAtPoint(e.clientX, e.clientY);
-    if (!newStatus) return;
-    const task = getTask(taskId);
-    if (!task || task.status === newStatus) return;
-    if (!canMoveToStatus(task, newStatus)) {
-      toast.error("You are not allowed to move this task to that status");
-      return;
-    }
-    if (newStatus === "done" && task.due_date && task.due_date < today) {
-      toast.info("Late completion will be recorded and may affect performance score.");
-    }
-    await updateTaskStatus(taskId, newStatus);
-  };
+  const handleDelete = useCallback(
+    async (task: TaskRow) => {
+      if (!canDeleteTask(task, user?.id, isAdminOrMD)) {
+        toast.error("Only the task creator or Admin/MD can delete this task");
+        return;
+      }
+      const err = await deleteTask(task.id);
+      if (err) return;
+      toast.success("Task deleted");
+    },
+    [user?.id, isAdminOrMD, deleteTask],
+  );
 
-  const handleStatusChange = async (task: TaskRow, newStatus: string) => {
-    if (!canMoveToStatus(task, newStatus)) {
-      toast.error("You are not allowed to move this task to that status");
-      return;
-    }
-    if (newStatus === "done" && task.due_date && task.due_date < today) {
-      toast.info("Late completion recorded and performance score updated.");
-    }
-    const err = await updateTaskStatus(task.id, newStatus);
-    if (err) return;
-    toast.success(`Moved to ${statusLabels[newStatus] || newStatus}`);
-  };
+  const handleQuickAdd = useCallback((status: TaskStatus) => {
+    setCreateStatus(status);
+    setShowCreate(true);
+  }, []);
 
-  const handleUpdateTaskFields = async (
-    taskId: string,
-    patch: { title?: string; description?: string; priority?: string; due_date?: string | null },
-  ) => {
-    try {
-      const { error } = await supabase.from("tasks").update(patch).eq("id", taskId);
-      if (error) throw error;
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      toast.success("Issue updated");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not update issue");
-    }
-  };
+  const handleShowMore = useCallback((status: TaskStatus) => {
+    setColumnLimits((prev) => ({ ...prev, [status]: prev[status] + INITIAL_COLUMN_WINDOW }));
+  }, []);
 
-  const handleDelete = async (task: TaskRow) => {
-    if (!canDeleteTask(task, user?.id, isAdminOrMD)) {
-      toast.error("Only the task creator or Admin/MD can delete this task");
-      return;
+  const handleShowAll = useCallback((status: TaskStatus) => {
+    setColumnLimits((prev) => ({ ...prev, [status]: 9999 }));
+  }, []);
+
+  const overlayHint = useMemo(() => {
+    if (!activeTask || !overCol) return null;
+    if (normalizeColStatus(activeTask.status) === overCol) return null;
+    const label = columns.find((c) => c.status === overCol)?.label || overCol;
+    if (!canMoveToStatus(activeTask, overCol)) {
+      return { text: `Cannot move to ${label}`, tone: "blocked" as const };
     }
-    const err = await deleteTask(task.id);
-    if (err) return;
-    toast.success("Task deleted");
-  };
+    return { text: `Move to ${label}`, tone: "valid" as const };
+  }, [activeTask, overCol, canMoveToStatus]);
 
   if (loading) {
     return (
@@ -429,246 +882,56 @@ const Board = () => {
         )}
       </div>
 
-      {/* Huly Kanban Columns */}
-      <div className="flex gap-2.5 overflow-x-auto overflow-y-hidden flex-1 min-h-0 px-4 py-3">
-        {columns.map((col) => {
-          const colTasks = tasks.filter(
-            (t) =>
-              t.status === col.status ||
-              (col.status === "pending_review" && t.status === "in_review"),
-          );
-          const isOver = dragOverCol === col.status;
-
-          return (
-            <div
+      {/* Smooth @dnd-kit Kanban Columns + GPU DragOverlay */}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={kanbanCollisionDetection}
+        onDragStart={handleDragStart}
+        onDragOver={handleDragOver}
+        onDragEnd={(e) => void handleDragEnd(e)}
+        onDragCancel={handleDragCancel}
+      >
+        <div className="flex gap-2.5 overflow-x-auto overflow-y-hidden flex-1 min-h-0 px-4 py-3">
+          {columns.map((col) => (
+            <KanbanColumn
               key={col.status}
-              data-board-status={col.status}
-              className={cn(
-                "w-[272px] xl:flex-1 xl:min-w-[232px] shrink-0 flex flex-col rounded-lg border overflow-hidden transition-colors bg-muted/25",
-                isOver
-                  ? "border-primary/50 ring-1 ring-inset ring-primary/30 bg-primary/[0.04]"
-                  : "border-border/70",
-              )}
-            >
-              {/* Huly Column Header (colored status dot + title + count) */}
-              <div className="flex items-center gap-2 px-3 pt-2.5 pb-2 shrink-0">
-                <span aria-hidden="true" className={cn("h-2 w-2 rounded-full shrink-0", col.dot)} />
-                <p className="text-[12.5px] font-semibold text-foreground leading-tight truncate">
-                  {col.label}
-                </p>
-                <span className="text-[11px] font-mono-num text-muted-foreground tabular-nums">
-                  {colTasks.length}
-                </span>
-              </div>
+              col={col}
+              tasks={tasksByColumn[col.status]}
+              visibleLimit={columnLimits[col.status]}
+              onShowMore={handleShowMore}
+              onShowAll={handleShowAll}
+              onQuickAdd={handleQuickAdd}
+              activeTask={activeTask}
+              canDropActive={activeTask ? canMoveToStatus(activeTask, col.status) : true}
+              today={today}
+              userId={user?.id}
+              isAdminOrMD={isAdminOrMD}
+              managedDepartments={managedList}
+              onInspect={setInspectTask}
+              onEdit={setEditingTask}
+              onStatusChange={(t, next) => void handleStatusChange(t, next)}
+              onDelete={(t) => void handleDelete(t)}
+            />
+          ))}
+        </div>
 
-              {/* Full-width Huly `+` quick-add bar */}
-              <div className="px-2 pb-2 shrink-0">
-                <button
-                  type="button"
-                  aria-label={`Add task to ${col.label}`}
-                  onClick={() => {
-                    setCreateStatus(col.status);
-                    setShowCreate(true);
-                  }}
-                  className="w-full h-7 rounded-md border border-border/50 bg-muted/35 hover:bg-muted/70 text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {/* Cards */}
-              <div className="flex-1 space-y-2.5 overflow-y-auto px-2 pb-2.5 min-h-[120px]">
-                {colTasks.map((task) => {
-                  const isDragging = draggedTaskId === task.id;
-                  const isOverdue =
-                    task.due_date && task.due_date < today && task.status !== "done";
-                  const allowed = allowedStatusesForUser(
-                    task,
-                    user?.id,
-                    isAdminOrMD,
-                    managedDepartments || [],
-                  );
-                  const canDelete = canDeleteTask(task, user?.id, isAdminOrMD);
-                  const tier = taskPriorityToTier(task.priority);
-                  const pillMeta = PRIORITY_PILL_STYLE[tier] || PRIORITY_PILL_STYLE.P2;
-                  const prefix = task.project_name
-                    ? deriveProjectIdentifier(task.project_name)
-                    : "TSK";
-                  const issueKey = formatIssueKey(prefix, task.id);
-                  const pct = boardTaskProgress(task);
-
-                  return (
-                    <div
-                      key={task.id}
-                      onPointerDown={(e) => handleCardPointerDown(e, task, allowed.length > 0)}
-                      onPointerMove={handleCardPointerMove}
-                      onPointerUp={(e) => void handleCardPointerUp(e)}
-                      onPointerCancel={clearPointerDrag}
-                      onLostPointerCapture={clearPointerDrag}
-                      className={cn(
-                        "rounded-lg border border-border/75 bg-card p-3 hover:border-primary/45 transition-colors space-y-2.5 select-none",
-                        allowed.length > 0
-                          ? "touch-pan-y cursor-grab active:cursor-grabbing"
-                          : "cursor-pointer",
-                        isDragging && "huly-kanban-card-dragging opacity-75",
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setInspectTask(task)}
-                          className="flex-1 text-left text-[13px] font-medium text-foreground leading-snug line-clamp-2 hover:text-primary cursor-pointer"
-                        >
-                          {task.title}
-                        </button>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-6 w-6 -mr-1 text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
-                              onClick={(e) => e.stopPropagation()}
-                              aria-label={`Actions for ${task.title}`}
-                            >
-                              <MoreHorizontal className="h-3.5 w-3.5" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => setInspectTask(task)}>
-                              Inspect issue
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => setEditingTask(task)}>
-                              <MessageSquare className="h-3.5 w-3.5 mr-2" />
-                              Full editor & discussion
-                            </DropdownMenuItem>
-                            {allowed.filter((s) => s !== task.status).length > 0 && (
-                              <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>
-                                  <ArrowRight className="h-3.5 w-3.5 mr-2" />
-                                  Move to
-                                </DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                  {allowed
-                                    .filter((s) => s !== task.status)
-                                    .map((s) => (
-                                      <DropdownMenuItem
-                                        key={s}
-                                        onClick={() => void handleStatusChange(task, s)}
-                                      >
-                                        <HulyStatusIcon status={s} className="mr-2" />
-                                        {statusLabels[s] || s}
-                                      </DropdownMenuItem>
-                                    ))}
-                                </DropdownMenuSubContent>
-                              </DropdownMenuSub>
-                            )}
-                            {canDelete && (
-                              <>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  className="text-destructive"
-                                  onClick={() => void handleDelete(task)}
-                                >
-                                  <Trash2 className="h-3.5 w-3.5 mr-2" />
-                                  Delete
-                                </DropdownMenuItem>
-                              </>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-
-                      {/* Pastel Tag Pills */}
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold leading-tight",
-                            pillMeta.cls,
-                          )}
-                        >
-                          {tier} {pillMeta.label}
-                        </span>
-                        {task.department_name && (
-                          <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground/85">
-                            {task.department_name}
-                          </span>
-                        )}
-                        {task.project_name && (
-                          <ProjectBadge
-                            name={task.project_name}
-                            color={task.project_color}
-                            icon={task.project_icon}
-                          />
-                        )}
-                        {task.requires_review && (
-                          <Badge
-                            variant="outline"
-                            className="text-[10px] h-4 px-1.5 font-normal border-warning/40 text-warning-ink bg-warning/10"
-                          >
-                            Review
-                          </Badge>
-                        )}
-                      </div>
-
-                      {/* Progress Ring (only when backed by completion or logged/estimated hours) + Issue Key */}
-                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        {pct !== null ? (
-                          <>
-                            <MiniProgressRing pct={pct} />
-                            <span className="font-mono-num text-foreground/85">{pct}%</span>
-                          </>
-                        ) : (
-                          <HulyStatusIcon status={task.status} />
-                        )}
-                        <span className="huly-mono-key text-[10.5px] ml-1">{issueKey}</span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/45">
-                        <div className="min-w-0 flex-1">
-                          <AssigneeDisplay assignees={task.assignees} />
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {(task.comment_count ?? 0) > 0 && (
-                            <button
-                              type="button"
-                              className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
-                              onClick={() => setEditingTask(task)}
-                              aria-label={`Open discussion for ${task.title}`}
-                            >
-                              <MessageSquare className="h-3 w-3" />
-                              <span className="font-mono-num">{task.comment_count}</span>
-                            </button>
-                          )}
-                          {task.due_date && (
-                            <span
-                              className={cn(
-                                "inline-flex items-center gap-1 text-[10px] font-mono-num",
-                                isOverdue
-                                  ? "text-destructive font-semibold"
-                                  : "text-muted-foreground",
-                              )}
-                            >
-                              <Calendar className="h-2.5 w-2.5" aria-hidden />
-                              {formatDateIST(task.due_date)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {colTasks.length === 0 && (
-                  <p className="text-[11px] text-muted-foreground/70 text-center py-8">
-                    {isOver ? "Drop issue here" : "No issues"}
-                  </p>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+        <DragOverlay dropAnimation={DROP_ANIMATION}>
+          {activeTask ? (
+            <BoardCardSurface
+              task={activeTask}
+              today={today}
+              allowed={allowedStatusesForUser(activeTask, user?.id, isAdminOrMD, managedList)}
+              canDelete={false}
+              onInspect={() => {}}
+              onEdit={() => {}}
+              onStatusChange={() => {}}
+              onDelete={() => {}}
+              isOverlay
+              overlayHint={overlayHint}
+            />
+          ) : null}
+        </DragOverlay>
+      </DndContext>
 
       {showCreate && (
         <CreateTaskModal

@@ -218,7 +218,11 @@ export function useTasks(options: UseTasksOptions = {}) {
 
   const statusMutation = useMutation({
     mutationFn: async ({ taskId, status }: { taskId: string; status: string }) => {
-      const { error } = await supabase.from("tasks").update({ status }).eq("id", taskId);
+      const completed_at = status === "done" ? new Date().toISOString() : null;
+      const { error } = await supabase
+        .from("tasks")
+        .update({ status, completed_at })
+        .eq("id", taskId);
       if (error) throw error;
     },
     onMutate: async ({ taskId, status }) => {

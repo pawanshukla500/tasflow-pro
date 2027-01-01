@@ -129,15 +129,20 @@ export async function validatePat(admin: SupabaseClient, rawToken: string): Prom
 
 interface CachedSession {
   client: SupabaseClient;
+  accessToken: string;
   expiresAt: number;
 }
 
 const sessionCache = new Map<string, CachedSession>();
 const SESSION_TTL_MS = 10 * 60 * 1000;
 
-export async function getUserScopedClient(pat: ValidatedPat): Promise<SupabaseClient> {
+export async function getUserScopedSession(
+  pat: ValidatedPat,
+): Promise<{ client: SupabaseClient; accessToken: string }> {
   const cached = sessionCache.get(pat.userId);
-  if (cached && cached.expiresAt > Date.now()) return cached.client;
+  if (cached && cached.expiresAt > Date.now()) {
+    return { client: cached.client, accessToken: cached.accessToken };
+  }
 
   const admin = adminClient();
   const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
@@ -159,6 +164,16 @@ export async function getUserScopedClient(pat: ValidatedPat): Promise<SupabaseCl
     throw new Error(otpErr?.message || "Failed to verify user session");
   }
 
-  sessionCache.set(pat.userId, { client: anon, expiresAt: Date.now() + SESSION_TTL_MS });
-  return anon;
+  const accessToken = sessionData.session.access_token;
+  sessionCache.set(pat.userId, {
+    client: anon,
+    accessToken,
+    expiresAt: Date.now() + SESSION_TTL_MS,
+  });
+  return { client: anon, accessToken };
+}
+
+export async function getUserScopedClient(pat: ValidatedPat): Promise<SupabaseClient> {
+  const { client } = await getUserScopedSession(pat);
+  return client;
 }

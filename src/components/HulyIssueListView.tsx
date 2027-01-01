@@ -105,6 +105,7 @@ export function HulyIssueListView({
         const hit =
           t.title.toLowerCase().includes(q) ||
           key.includes(q) ||
+          (t.creator_name || "").toLowerCase().includes(q) ||
           (t.assignees || []).some((a) => a.name.toLowerCase().includes(q));
         if (!hit) return false;
       }
@@ -419,6 +420,19 @@ export function HulyIssueListView({
                             </span>
                           )}
 
+                          {/* Assigned by chip */}
+                          {task.creator_name && (
+                            <span
+                              className="hidden lg:inline-flex items-center gap-1 text-[11px] text-muted-foreground truncate max-w-[140px] shrink-0"
+                              title={`Assigned by ${task.creator_name}`}
+                            >
+                              <span className="text-muted-foreground/70">By</span>
+                              <span className="font-medium text-foreground/85 truncate">
+                                {task.creator_name}
+                              </span>
+                            </span>
+                          )}
+
                           {/* Due date */}
                           {task.due_date && (
                             <span
@@ -433,7 +447,7 @@ export function HulyIssueListView({
 
                           {/* Assignee avatar pill */}
                           <span
-                            title={task.assignees?.map((a) => a.name).join(", ") || "Unassigned"}
+                            title={`Assigned to: ${task.assignees?.map((a) => a.name).join(", ") || "Unassigned"}${task.creator_name ? ` · Assigned by: ${task.creator_name}` : ""}`}
                             className="h-6 w-6 rounded-full bg-muted border border-border text-[10px] font-medium text-foreground flex items-center justify-center shrink-0"
                           >
                             {task.assignees?.[0]?.name

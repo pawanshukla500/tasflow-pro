@@ -86,7 +86,7 @@ function isAllowedOAuthRedirect(uri: string): boolean {
 export default function McpOAuthAuthorizePage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user, loading } = useAuth();
+  const { user, loading, accessScope } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   const [showRawScopes, setShowRawScopes] = useState(false);
   const [previewApprovedUrl, setPreviewApprovedUrl] = useState<string | null>(null);
@@ -229,6 +229,24 @@ export default function McpOAuthAuthorizePage() {
                 {user?.email || (isPreview ? "pawan@youthnic.shop (Preview)" : "Not signed in")}
               </span>
             </div>
+            {(user || isPreview) && (
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-muted-foreground shrink-0">Role scope</span>
+                <span className="font-medium text-foreground/90 truncate">
+                  {user && accessScope
+                    ? `${accessScope.primaryRoleLabel} · ${
+                        accessScope.hasFullAccess
+                          ? "Organization-wide"
+                          : accessScope.isManager
+                            ? "Department scope"
+                            : accessScope.isHR
+                              ? "People ops"
+                              : "Personal tasks only"
+                      }`
+                    : "Role-scoped workspace access"}
+                </span>
+              </div>
+            )}
             {callbackHost && (
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="text-muted-foreground shrink-0">Redirect</span>

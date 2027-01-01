@@ -6,11 +6,16 @@
 // MCP over HTTP is plain JSON-RPC 2.0, so we handle it directly (no SDK) to stay
 // compatible with Deno's serverless runtime.
 
-import { adminClient, getUserScopedClient, validatePat } from "../_shared/mcp-auth.ts";
+import { adminClient, getUserScopedSession, validatePat } from "../_shared/mcp-auth.ts";
 import { allTools, toolsByName, type ToolContext } from "./tools/index.ts";
+import {
+  canUseToolForRole,
+  resolveMcpAccessContext,
+  roleInstructionsSummary,
+} from "./tools/rbac.ts";
 
 const PROTOCOL_VERSION = "2025-06-18";
-const SERVER_INFO = { name: "taskflow-pro", version: "2.1.0", title: "TaskFlow Pro" };
+const SERVER_INFO = { name: "taskflow-pro", version: "2.2.0", title: "TaskFlow Pro" };
 const APP_URL = (Deno.env.get("APP_URL") || "https://task.youthnic.shop").replace(/\/$/, "");
 const RESOURCE_METADATA_URL = `${APP_URL}/.well-known/oauth-protected-resource/mcp`;
 
@@ -68,6 +73,7 @@ const TOOL_REQUIRED_SCOPE: Record<string, string> = {
   whoami: "tasks:read",
   list_departments: "tasks:read",
   list_team_members: "tasks:read",
+  get_department_overview: "tasks:read",
   list_tasks: "tasks:read",
   list_project_tasks: "tasks:read",
   list_my_tasks: "tasks:read",
@@ -128,7 +134,9 @@ async function dispatch(msg: JsonRpcMessage, ctx: ToolContext): Promise<object |
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
         instructions:
-          "You are the connected TaskFlow user. Each project has a unique project_id (UUID) and key (e.g. OPS). Use get_project_document to pull the full project brief/DOCX context, list_project_tasks to inspect all tasks inside a project, and create_project_task or create_task with project_id to add tasks. For coding sessions call sync_coding_work with project_name and task_title, then pass task_id and progress_note as work moves in_progress -> in_review -> done.",
+          `${roleInstructionsSummary(ctx.access)} ` +
+          "Call whoami first if you need exact role, managed departments, or capability flags. " +
+          "Each project has a unique project_id (UUID) and key (e.g. OPS). Use get_project_document to pull project brief/DOCX context, list_project_tasks to inspect accessible tasks inside a project, and create_project_task or create_task with project_id to add tasks. For coding sessions call sync_coding_work with project_name and task_title, then pass task_id and progress_note as work moves in_progress -> in_review -> done.",
       });
 
     case "notifications/initialized":
@@ -138,14 +146,18 @@ async function dispatch(msg: JsonRpcMessage, ctx: ToolContext): Promise<object |
     case "ping":
       return rpcResult(id, {});
 
-    case "tools/list":
+    case "tools/list": {
+      const visibleTools = allTools.filter(
+        (t) => hasScopeForTool(ctx, t.name).ok && canUseToolForRole(ctx.access, t.name).ok,
+      );
       return rpcResult(id, {
-        tools: allTools.map((t) => ({
+        tools: visibleTools.map((t) => ({
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
         })),
       });
+    }
 
     case "tools/call": {
       const name = String(params?.name || "");
@@ -160,6 +172,13 @@ async function dispatch(msg: JsonRpcMessage, ctx: ToolContext): Promise<object |
               text: `Error: Insufficient OAuth scope for ${name}. Required scope: "${scopeCheck.required}".`,
             },
           ],
+          isError: true,
+        });
+      }
+      const roleCheck = canUseToolForRole(ctx.access, name);
+      if (!roleCheck.ok) {
+        return rpcResult(id, {
+          content: [{ type: "text", text: `Error: ${roleCheck.message}` }],
           isError: true,
         });
       }
@@ -212,12 +231,17 @@ Deno.serve(async (req) => {
     if (req.method === "GET") {
       return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
     }
-    const client = await getUserScopedClient(pat);
+    const [{ client, accessToken }, access] = await Promise.all([
+      getUserScopedSession(pat),
+      resolveMcpAccessContext(admin, pat.userId, pat.organizationId),
+    ]);
     ctx = {
       client,
+      accessToken,
       userId: pat.userId,
       email: pat.email,
-      organizationId: pat.organizationId,
+      organizationId: access.organizationId ?? pat.organizationId,
+      access,
       authMethod: pat.authMethod,
       scope: pat.scope,
     };
