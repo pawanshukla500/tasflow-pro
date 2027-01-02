@@ -227,8 +227,9 @@ export default function AboutPage() {
                 <span>1-Click Disconnect &amp; Revoke</span>
               </div>
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                Disconnect anytime inside <em>MCP &amp; Integrations</em> to revoke your Google
-                OAuth token and immediately purge synced local copies.
+                Disconnect any Gmail mailbox or Google Calendar anytime inside{" "}
+                <em>MCP &amp; Integrations → Email &amp; Calendar</em> to revoke its Google OAuth
+                token and immediately delete that connection’s synced messages or calendar events.
               </p>
             </div>
           </div>

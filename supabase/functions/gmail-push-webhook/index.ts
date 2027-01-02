@@ -98,8 +98,10 @@ async function verifyGoogleOidcJwt(req: Request): Promise<boolean> {
       `${(Deno.env.get("APP_URL") || "https://task.youthnic.shop").replace(/\/$/, "")}/api/google/gmail/webhook`;
     if (payload.aud !== expectedAud) return false;
 
+    // Fail closed: require an explicitly pinned Pub/Sub push service account email so an
+    // unrelated Google account can never forge an OIDC JWT matching our webhook audience.
     const expectedSa = Deno.env.get("GOOGLE_GMAIL_PUBSUB_SA_EMAIL")?.trim().toLowerCase();
-    if (expectedSa && String(payload.email || "").toLowerCase() !== expectedSa) {
+    if (!expectedSa || String(payload.email || "").toLowerCase() !== expectedSa) {
       return false;
     }
 
@@ -199,10 +201,16 @@ Deno.serve(async (req) => {
       if (syncRes?.ok) triggered += 1;
     }
 
-    if (triggered === 0) {
-      // Return 503 so Google Cloud Pub/Sub retries delivery with exponential backoff.
+    if (triggered < accounts.length) {
+      // Return 503 if any matched mailbox failed to sync so Pub/Sub retries with backoff
+      // (email-sync is idempotent via incremental historyId + ON CONFLICT upsert).
       return json(
-        { ok: false, matched: accounts.length, triggered: 0, error: "Upstream email-sync failed" },
+        {
+          ok: false,
+          matched: accounts.length,
+          triggered,
+          error: "One or more upstream email-sync calls failed",
+        },
         503,
       );
     }

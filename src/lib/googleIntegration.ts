@@ -39,10 +39,10 @@ export interface GoogleOAuthStatus {
 }
 
 export async function getGoogleOAuthStatus(): Promise<GoogleOAuthStatus> {
-  const defaultRedirect =
-    typeof window !== "undefined" && window.location?.origin
-      ? `${window.location.origin}/api/google/oauth/callback`
-      : `${(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "")}/functions/v1/google-oauth-callback`;
+  const configuredAppUrl = (import.meta.env.VITE_APP_URL || "").trim().replace(/\/$/, "");
+  const defaultRedirect = configuredAppUrl
+    ? `${configuredAppUrl}/api/google/oauth/callback`
+    : `${(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "")}/functions/v1/google-oauth-callback`;
   try {
     const data = await invokeEdgeFunction<Omit<GoogleOAuthStatus, "reachable">>("google-oauth-start", {
       body: { action: "status", mode: "gmail" },
