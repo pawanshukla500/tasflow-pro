@@ -683,7 +683,11 @@ const Login = () => {
       </main>
 
       {/* Bottom muted legal footer — live public links for Google OAuth verification */}
-      <footer className="w-full text-center text-[11px] text-auth-subtle flex items-center justify-center gap-3">
+      <footer className="w-full text-center text-[11px] text-auth-subtle flex items-center justify-center gap-3 flex-wrap">
+        <Link to="/about" className="hover:text-auth-ink transition-colors">
+          About &amp; Gmail Security
+        </Link>
+        <span className="h-3 w-px bg-auth-border" aria-hidden="true" />
         <Link to="/terms" className="hover:text-auth-ink transition-colors">
           Terms of Use
         </Link>

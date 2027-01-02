@@ -71,6 +71,9 @@ project_id = "nekdjoquirhecmejuoba"
     verify_jwt = true
   [functions.google-oauth-callback]
     verify_jwt = false
+  # Authenticated via GOOGLE_GMAIL_WEBHOOK_SECRET (constant-time) or Google Pub/Sub OIDC JWT.
+  [functions.gmail-push-webhook]
+    verify_jwt = false
   [functions.google-calendar-sync]
     verify_jwt = true
   [functions.google-disconnect]

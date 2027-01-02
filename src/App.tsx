@@ -89,6 +89,7 @@ const IntegrationsPage = lazy(() => import("./pages/IntegrationsPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const NotesPage = lazy(() => import("./pages/NotesPage"));
 const McpOAuthAuthorizePage = lazy(() => import("./pages/McpOAuthAuthorizePage"));
+const AboutPage = lazy(() => import("./pages/AboutPage"));
 const PrivacyPolicyPage = lazy(() => import("./pages/PrivacyPolicyPage"));
 const TermsOfServicePage = lazy(() => import("./pages/TermsOfServicePage"));
 const Unsubscribe = lazy(() => import("./pages/Unsubscribe"));
@@ -181,8 +182,11 @@ const AppRoutes = () => (
     <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
+        <Route path="/about" element={<AboutPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
+        <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsOfServicePage />} />
+        <Route path="/terms-of-service" element={<TermsOfServicePage />} />
         <Route path="/oauth/authorize" element={<McpOAuthAuthorizePage />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/unsubscribe" element={<Unsubscribe />} />

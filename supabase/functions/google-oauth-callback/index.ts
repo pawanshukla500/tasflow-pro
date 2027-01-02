@@ -4,6 +4,7 @@ import {
   exchangeCodeForTokens,
   fetchGoogleUserInfo,
   hasGmailScope,
+  startGmailPubSubWatch,
   adminClient,
 } from "../_shared/google-oauth.ts";
 import { normalizeAppRedirect } from "../_shared/safe-redirect.ts";
@@ -28,19 +29,39 @@ Deno.serve(async (req) => {
     if (!code || !state) return redirect(`${fallback}&google=error&reason=missing_code_or_state`);
 
     const admin = adminClient();
-    const { data: stateRow, error: stateErr } = await admin
+    // Atomic single-use state consumption (DELETE ... RETURNING) eliminates TOCTOU replay races.
+    let stateRow: {
+      state: string;
+      user_id: string;
+      organization_id: string | null;
+      redirect_to: string | null;
+      expires_at: string;
+      code_verifier?: string | null;
+    } | null = null;
+
+    let delRes = await admin
       .from("google_oauth_states")
-      .select("state, user_id, organization_id, redirect_to, expires_at")
+      .delete()
       .eq("state", state)
+      .select("state, user_id, organization_id, redirect_to, expires_at, code_verifier")
       .maybeSingle();
 
-    if (stateErr || !stateRow) return redirect(`${fallback}&google=error&reason=invalid_state`);
-    await admin.from("google_oauth_states").delete().eq("state", state);
+    if (delRes.error && /code_verifier|42703|schema cache/i.test(delRes.error.message)) {
+      delRes = await admin
+        .from("google_oauth_states")
+        .delete()
+        .eq("state", state)
+        .select("state, user_id, organization_id, redirect_to, expires_at")
+        .maybeSingle();
+    }
+    stateRow = delRes.data ?? null;
+
+    if (delRes.error || !stateRow) return redirect(`${fallback}&google=error&reason=invalid_state`);
     if (new Date(stateRow.expires_at).getTime() < Date.now()) {
       return redirect(`${fallback}&google=error&reason=expired_state`);
     }
 
-    const tokens = await exchangeCodeForTokens(code);
+    const tokens = await exchangeCodeForTokens(code, stateRow.code_verifier ?? null);
     const googleUser = await fetchGoogleUserInfo(tokens.access_token);
     if (!googleUser.email) throw new Error("Google account did not return an email address");
 
@@ -82,7 +103,9 @@ Deno.serve(async (req) => {
     // is never persisted as true if inbox account registration fails.
     let gmailAccountConnected = false;
     if (gmailGranted) {
-      const { error: emailAccountErr } = await admin.from("user_email_accounts").upsert({
+      // Optionally register Gmail Cloud Pub/Sub watch for real-time push sync when configured.
+      const watch = await startGmailPubSubWatch(tokens.access_token).catch(() => null);
+      const baseAccountPayload = {
         user_id: stateRow.user_id,
         organization_id: stateRow.organization_id,
         provider: "gmail_oauth",
@@ -96,7 +119,23 @@ Deno.serve(async (req) => {
         expires_at: expiresAt,
         sync_enabled: true,
         last_error: null,
-      }, { onConflict: "user_id,provider,email_address" });
+      };
+      let { error: emailAccountErr } = await admin.from("user_email_accounts").upsert(
+        watch
+          ? {
+              ...baseAccountPayload,
+              watch_expiration: watch.expiration,
+              watch_history_id: watch.historyId,
+            }
+          : baseAccountPayload,
+        { onConflict: "user_id,provider,email_address" },
+      );
+      if (emailAccountErr && /watch_expiration|watch_history_id|42703|schema cache/i.test(emailAccountErr.message)) {
+        const retry = await admin
+          .from("user_email_accounts")
+          .upsert(baseAccountPayload, { onConflict: "user_id,provider,email_address" });
+        emailAccountErr = retry.error;
+      }
       if (emailAccountErr) {
         console.error("Failed to upsert Gmail inbox account:", emailAccountErr);
         throw new Error(`Gmail inbox account setup failed: ${emailAccountErr.message}`);

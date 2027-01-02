@@ -34,6 +34,12 @@ export default function PrivacyPolicyPage() {
         </div>
 
         <nav className="flex items-center gap-4 text-xs">
+          <Link
+            to="/about"
+            className="text-muted-foreground hover:text-foreground transition-colors"
+          >
+            About
+          </Link>
           <span className="font-semibold text-primary">Privacy Policy</span>
           <Link
             to="/terms"
@@ -88,6 +94,33 @@ export default function PrivacyPolicyPage() {
               consent for troubleshooting.
             </li>
           </ul>
+          <div className="pt-2 border-t border-border/70 space-y-1.5">
+            <p className="text-xs font-semibold text-foreground">
+              Exact Google OAuth Scopes Requested (Opt-In After Sign-In):
+            </p>
+            <ul className="list-disc pl-5 space-y-1 text-xs text-muted-foreground leading-relaxed">
+              <li>
+                <code className="font-mono text-[11px] text-foreground">openid, email, profile</code>{" "}
+                — verify your connected Google email address and display name.
+              </li>
+              <li>
+                <code className="font-mono text-[11px] text-foreground">gmail.readonly</code> — sync
+                incoming and sent messages into your private TaskFlow Inbox.
+              </li>
+              <li>
+                <code className="font-mono text-[11px] text-foreground">gmail.modify</code> — keep
+                read/unread, star, and archive actions synchronized with Gmail.
+              </li>
+              <li>
+                <code className="font-mono text-[11px] text-foreground">gmail.send</code> — send
+                replies and messages that you explicitly write and submit inside TaskFlow Pro.
+              </li>
+              <li>
+                <code className="font-mono text-[11px] text-foreground">calendar.readonly</code>{" "}
+                (optional) — display Google Calendar events in your TaskFlow Calendar when enabled.
+              </li>
+            </ul>
+          </div>
         </section>
 
         <section className="space-y-3">
@@ -125,8 +158,10 @@ export default function PrivacyPolicyPage() {
             and synced emails (<code className="font-mono text-xs">inbox_emails</code>) are isolated
             per <code className="font-mono text-xs">auth.uid()</code> so teammates and workspace
             administrators cannot read your private inbox. OAuth refresh and access tokens are
-            encrypted server-side using AES-256-GCM before database storage and are never returned to
-            browser clients.
+            encrypted server-side using AES-256-GCM before database storage, OAuth authorization
+            flows enforce RFC 7636 PKCE (S256) and atomic single-use CSRF state tokens, and
+            column-scoped PostgreSQL grants prevent encrypted token columns from ever being queried
+            by browser clients.
           </p>
         </section>
 

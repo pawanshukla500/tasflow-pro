@@ -35,13 +35,17 @@ export interface GoogleOAuthStatus {
   redirectUri: string;
   scopes: string[];
   reachable: boolean;
+  pubsubConfigured?: boolean;
 }
 
 export async function getGoogleOAuthStatus(): Promise<GoogleOAuthStatus> {
-  const defaultRedirect = `${(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "")}/functions/v1/google-oauth-callback`;
+  const configuredAppUrl = (import.meta.env.VITE_APP_URL || "").trim().replace(/\/$/, "");
+  const defaultRedirect = configuredAppUrl
+    ? `${configuredAppUrl}/api/google/oauth/callback`
+    : `${(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "")}/functions/v1/google-oauth-callback`;
   try {
     const data = await invokeEdgeFunction<Omit<GoogleOAuthStatus, "reachable">>("google-oauth-start", {
-      body: { action: "status", mode: "workspace" },
+      body: { action: "status", mode: "gmail" },
     });
     return {
       configured: Boolean(data?.configured),
@@ -49,6 +53,7 @@ export async function getGoogleOAuthStatus(): Promise<GoogleOAuthStatus> {
       redirectUri: data?.redirectUri || defaultRedirect,
       scopes: Array.isArray(data?.scopes) ? data.scopes : [],
       reachable: true,
+      pubsubConfigured: Boolean(data?.pubsubConfigured),
     };
   } catch {
     return {
@@ -62,6 +67,7 @@ export async function getGoogleOAuthStatus(): Promise<GoogleOAuthStatus> {
       redirectUri: defaultRedirect,
       scopes: [],
       reachable: false,
+      pubsubConfigured: false,
     };
   }
 }
