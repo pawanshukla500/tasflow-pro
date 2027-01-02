@@ -134,8 +134,9 @@ async function authorizePushRequest(req: Request): Promise<boolean> {
       return true;
     }
   }
-  // Fall back to Google Pub/Sub OIDC JWT authentication if configured on the push subscription.
-  if (Deno.env.get("GOOGLE_GMAIL_PUBSUB_SA_EMAIL")?.trim() || !configuredSecret) {
+  // Also accept valid Google-signed Pub/Sub OIDC Bearer JWTs whenever provided,
+  // regardless of whether GOOGLE_GMAIL_WEBHOOK_SECRET is configured.
+  if (req.headers.get("Authorization")?.startsWith("Bearer ")) {
     if (await verifyGoogleOidcJwt(req)) {
       return true;
     }
@@ -196,6 +197,14 @@ Deno.serve(async (req) => {
         body: JSON.stringify({ accountId: acc.id, maxMessages: 15 }),
       }).catch(() => null);
       if (syncRes?.ok) triggered += 1;
+    }
+
+    if (triggered === 0) {
+      // Return 503 so Google Cloud Pub/Sub retries delivery with exponential backoff.
+      return json(
+        { ok: false, matched: accounts.length, triggered: 0, error: "Upstream email-sync failed" },
+        503,
+      );
     }
 
     return json({ ok: true, matched: accounts.length, triggered }, 200);

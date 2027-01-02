@@ -40,25 +40,43 @@ gcloud pubsub topics add-iam-policy-binding "${TOPIC_ID}" \
   --role="roles/pubsub.publisher" \
   --quiet >/dev/null
 
-echo "==> 4. Generating cryptographic secrets (256-bit random hex)..."
-WEBHOOK_SECRET="$(openssl rand -hex 32)"
-TOKEN_ENC_KEY="$(openssl rand -hex 32)"
-PUSH_ENDPOINT="${APP_URL%/}/api/google/gmail/webhook?token=${WEBHOOK_SECRET}"
-
-echo "==> 5. Creating/updating authenticated Pub/Sub push subscription '${SUBSCRIPTION_ID}'..."
+echo "==> 4. Configuring authenticated Pub/Sub push subscription '${SUBSCRIPTION_ID}' (idempotent)..."
+SUB_EXISTS=0
 if gcloud pubsub subscriptions describe "${SUBSCRIPTION_ID}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
-  gcloud pubsub subscriptions modify-push-config "${SUBSCRIPTION_ID}" \
-    --project="${PROJECT_ID}" \
-    --push-endpoint="${PUSH_ENDPOINT}"
+  SUB_EXISTS=1
+fi
+
+WEBHOOK_SECRET_PRINTED=""
+if [[ "${SUB_EXISTS}" -eq 1 && -z "${GOOGLE_GMAIL_WEBHOOK_SECRET:-}" && "${ROTATE_WEBHOOK_SECRET:-0}" != "1" ]]; then
+  echo "    Subscription '${SUBSCRIPTION_ID}' already exists — preserving existing push endpoint & webhook secret."
+  echo "    (Pass GOOGLE_GMAIL_WEBHOOK_SECRET=<existing> or ROTATE_WEBHOOK_SECRET=1 only if intentionally rotating.)"
 else
-  gcloud pubsub subscriptions create "${SUBSCRIPTION_ID}" \
-    --project="${PROJECT_ID}" \
-    --topic="${TOPIC_ID}" \
-    --push-endpoint="${PUSH_ENDPOINT}" \
-    --ack-deadline=30 \
-    --min-retry-delay=15s \
-    --max-retry-delay=300s \
-    --message-retention-duration=1d
+  WEBHOOK_SECRET="${GOOGLE_GMAIL_WEBHOOK_SECRET:-$(openssl rand -hex 32)}"
+  WEBHOOK_SECRET_PRINTED="${WEBHOOK_SECRET}"
+  PUSH_ENDPOINT="${APP_URL%/}/api/google/gmail/webhook?token=${WEBHOOK_SECRET}"
+  if [[ "${SUB_EXISTS}" -eq 1 ]]; then
+    gcloud pubsub subscriptions modify-push-config "${SUBSCRIPTION_ID}" \
+      --project="${PROJECT_ID}" \
+      --push-endpoint="${PUSH_ENDPOINT}"
+  else
+    gcloud pubsub subscriptions create "${SUBSCRIPTION_ID}" \
+      --project="${PROJECT_ID}" \
+      --topic="${TOPIC_ID}" \
+      --push-endpoint="${PUSH_ENDPOINT}" \
+      --ack-deadline=30 \
+      --min-retry-delay=15s \
+      --max-retry-delay=300s \
+      --message-retention-duration=1d
+  fi
+fi
+
+# Never silently rotate GOOGLE_TOKEN_ENCRYPTION_KEY on re-run: changing it would prevent
+# decrypting previously stored OAuth tokens. Only generate when first provisioning.
+TOKEN_ENC_KEY_NOTE="<keep existing GOOGLE_TOKEN_ENCRYPTION_KEY if already set; NEVER overwrite once users connect>"
+if [[ "${SUB_EXISTS}" -eq 0 && -z "${GOOGLE_TOKEN_ENCRYPTION_KEY:-}" ]]; then
+  TOKEN_ENC_KEY_NOTE="$(openssl rand -hex 32)  # FIRST-TIME SETUP ONLY — do not rotate after users connect"
+elif [[ -n "${GOOGLE_TOKEN_ENCRYPTION_KEY:-}" ]]; then
+  TOKEN_ENC_KEY_NOTE="<using your existing GOOGLE_TOKEN_ENCRYPTION_KEY from env>"
 fi
 
 echo ""
@@ -92,6 +110,10 @@ echo "  GOOGLE_OAUTH_CLIENT_ID        = <paste from Step A.4>"
 echo "  GOOGLE_OAUTH_CLIENT_SECRET    = <paste from Step A.4>"
 echo "  GOOGLE_OAUTH_REDIRECT_URI     = https://task.youthnic.shop/api/google/oauth/callback"
 echo "  GOOGLE_GMAIL_PUBSUB_TOPIC     = ${TOPIC_FULL}"
-echo "  GOOGLE_GMAIL_WEBHOOK_SECRET   = ${WEBHOOK_SECRET}"
-echo "  GOOGLE_TOKEN_ENCRYPTION_KEY   = ${TOKEN_ENC_KEY}"
+if [[ -n "${WEBHOOK_SECRET_PRINTED}" ]]; then
+  echo "  GOOGLE_GMAIL_WEBHOOK_SECRET   = ${WEBHOOK_SECRET_PRINTED}"
+else
+  echo "  GOOGLE_GMAIL_WEBHOOK_SECRET   = <unchanged — existing secret kept>"
+fi
+echo "  GOOGLE_TOKEN_ENCRYPTION_KEY   = ${TOKEN_ENC_KEY_NOTE}"
 echo "========================================================================"

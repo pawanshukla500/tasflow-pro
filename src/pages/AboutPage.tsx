@@ -55,20 +55,20 @@ export default function AboutPage() {
           </span>
         </Link>
 
-        <nav className="flex items-center gap-4 text-xs">
+        <nav className="flex items-center gap-3 sm:gap-4 text-xs shrink-0">
           <Link
             to="/privacy"
-            className="text-muted-foreground hover:text-foreground transition-colors"
+            className="hidden sm:inline text-muted-foreground hover:text-foreground transition-colors"
           >
             Privacy Policy
           </Link>
           <Link
             to="/terms"
-            className="text-muted-foreground hover:text-foreground transition-colors"
+            className="hidden sm:inline text-muted-foreground hover:text-foreground transition-colors"
           >
             Terms of Use
           </Link>
-          <Button asChild size="sm" className="h-8 px-3 text-xs">
+          <Button asChild size="sm" className="h-8 px-3 text-xs shrink-0">
             <Link to="/login">
               <span>Sign in</span>
               <ArrowRight className="h-3.5 w-3.5 ml-1" />
