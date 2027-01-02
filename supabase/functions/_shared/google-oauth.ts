@@ -100,9 +100,62 @@ export function requiredEnv(key: string): string {
 export function googleRedirectUri(): string {
   const configured = Deno.env.get("GOOGLE_OAUTH_REDIRECT_URI")?.trim();
   if (configured) return configured;
+  // Prefer the branded app callback (e.g. https://task.youthnic.shop/api/google/oauth/callback)
+  // so users see TaskFlow Pro's domain on Google's OAuth consent screen instead of supabase.co.
+  const appUrl = (Deno.env.get("APP_URL") || Deno.env.get("VITE_APP_URL") || "").trim().replace(/\/$/, "");
+  if (appUrl && /^https?:\/\//i.test(appUrl)) {
+    return `${appUrl}/api/google/oauth/callback`;
+  }
   const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
   if (!supabaseUrl) throw new Error("GOOGLE_OAUTH_REDIRECT_URI is not configured");
   return `${supabaseUrl}/functions/v1/google-oauth-callback`;
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** Generate RFC 7636 PKCE S256 verifier + challenge for Google OAuth 2.0 authorization code flow. */
+export async function generatePkcePair(): Promise<{ codeVerifier: string; codeChallenge: string }> {
+  const verifierBytes = crypto.getRandomValues(new Uint8Array(48));
+  const codeVerifier = toBase64Url(verifierBytes);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codeVerifier));
+  const codeChallenge = toBase64Url(new Uint8Array(digest));
+  return { codeVerifier, codeChallenge };
+}
+
+/**
+ * Register or renew a Gmail Cloud Pub/Sub push watch (`users/me/watch`) for instant real-time
+ * inbox updates. Non-fatal when `GOOGLE_GMAIL_PUBSUB_TOPIC` is not configured.
+ */
+export async function startGmailPubSubWatch(
+  accessToken: string,
+  topicName?: string | null,
+): Promise<{ historyId: string; expiration: string } | null> {
+  const topic = (topicName ?? Deno.env.get("GOOGLE_GMAIL_PUBSUB_TOPIC") ?? "").trim();
+  if (!topic) return null;
+  const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/watch", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      topicName: topic,
+      labelIds: ["INBOX"],
+      labelFilterBehavior: "INCLUDE",
+    }),
+  });
+  if (!res.ok) return null;
+  const body = await res.json().catch(() => ({}));
+  const expMs = Number(body?.expiration);
+  if (!body?.historyId || !Number.isFinite(expMs)) return null;
+  return {
+    historyId: String(body.historyId),
+    expiration: new Date(expMs).toISOString(),
+  };
 }
 
 async function deriveAesKey(secret: string): Promise<CryptoKey> {
@@ -187,17 +240,21 @@ export async function decryptToken(ciphertext: string | null | undefined): Promi
   throw lastErr instanceof Error ? lastErr : new Error("Failed to decrypt stored token");
 }
 
-export async function exchangeCodeForTokens(code: string) {
+export async function exchangeCodeForTokens(code: string, codeVerifier?: string | null) {
+  const params: Record<string, string> = {
+    code,
+    client_id: requiredEnv("GOOGLE_OAUTH_CLIENT_ID"),
+    client_secret: requiredEnv("GOOGLE_OAUTH_CLIENT_SECRET"),
+    redirect_uri: googleRedirectUri(),
+    grant_type: "authorization_code",
+  };
+  if (codeVerifier && codeVerifier.trim()) {
+    params.code_verifier = codeVerifier.trim();
+  }
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      code,
-      client_id: requiredEnv("GOOGLE_OAUTH_CLIENT_ID"),
-      client_secret: requiredEnv("GOOGLE_OAUTH_CLIENT_SECRET"),
-      redirect_uri: googleRedirectUri(),
-      grant_type: "authorization_code",
-    }),
+    body: new URLSearchParams(params),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body?.error_description || body?.error || "Google token exchange failed");

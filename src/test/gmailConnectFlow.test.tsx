@@ -14,6 +14,8 @@ import {
 import { ConnectEmailAccountDialog } from "@/components/ConnectEmailAccountDialog";
 import { EmailIntegrationsHub } from "@/components/EmailIntegrationsHub";
 import { EmailMessageReader } from "@/components/EmailMessageReader";
+import AboutPage from "@/pages/AboutPage";
+import PrivacyPolicyPage from "@/pages/PrivacyPolicyPage";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import type { UseEmailInboxResult } from "@/hooks/useEmailInbox";
 
@@ -162,7 +164,7 @@ describe("Any-User Gmail Connect Flow (Gesture-Safe OAuth + Popup + Reconnect)",
     expect(mockFirebaseRequestGmailAccessToken).not.toHaveBeenCalled();
     expect(mockConnectGoogle).toHaveBeenCalledWith(
       "https://task.youthnic.shop/inbox",
-      "workspace",
+      "gmail",
       "work@company.com",
     );
     expect(res).toEqual({ mode: "redirect" });
@@ -387,22 +389,89 @@ describe("Gmail Backend Security, Multi-Account & Infrastructure Contracts", () 
     expect(mig).toContain("*/10 * * * *");
   });
 
-  it("exposes branded /api/google/oauth/callback proxy and deploys email-sync with --no-verify-jwt", () => {
+  it("exposes branded /api/google/oauth/callback & /api/google/gmail/webhook proxies, PKCE S256, and OAuth logo assets", () => {
     const nginx = fs.readFileSync(path.join(repoRoot, "nginx.conf"), "utf8");
     const config = fs.readFileSync(path.join(repoRoot, "supabase/config.toml"), "utf8");
     const deploy = fs.readFileSync(path.join(repoRoot, "scripts/deploy-supabase.sh"), "utf8");
     const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/deploy.yml"), "utf8");
+    const oauthShared = fs.readFileSync(
+      path.join(repoRoot, "supabase/functions/_shared/google-oauth.ts"),
+      "utf8",
+    );
+    const oauthStart = fs.readFileSync(
+      path.join(repoRoot, "supabase/functions/google-oauth-start/index.ts"),
+      "utf8",
+    );
+    const oauthCb = fs.readFileSync(
+      path.join(repoRoot, "supabase/functions/google-oauth-callback/index.ts"),
+      "utf8",
+    );
+    const pushWebhook = fs.readFileSync(
+      path.join(repoRoot, "supabase/functions/gmail-push-webhook/index.ts"),
+      "utf8",
+    );
+    const gcpSetup = fs.readFileSync(
+      path.join(repoRoot, "scripts/setup-gmail-oauth-gcp.sh"),
+      "utf8",
+    );
+    const logoBytes = fs.readFileSync(path.join(repoRoot, "public/taskflow-oauth-logo.png"));
+
+    // PNG signature check + Google OAuth logo 120x120 dimensions in IHDR chunk
+    expect(logoBytes.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    expect(logoBytes.readUInt32BE(16)).toBe(120);
+    expect(logoBytes.readUInt32BE(20)).toBe(120);
 
     expect(nginx.includes("\r")).toBe(false);
     expect(nginx).toContain("location = /api/google/oauth/callback");
     expect(nginx).toContain("functions/v1/google-oauth-callback");
+    expect(nginx).toContain("location = /api/google/gmail/webhook");
+    expect(nginx).toContain("functions/v1/gmail-push-webhook");
 
     expect(config).toMatch(/\[functions\.email-sync\]\s+verify_jwt = false/);
+    expect(config).toMatch(/\[functions\.gmail-push-webhook\]\s+verify_jwt = false/);
     expect(deploy.includes("\r")).toBe(false);
+    expect(gcpSetup.includes("\r")).toBe(false);
+    expect(gcpSetup).toContain("robust-solution-425310-t9");
+    expect(gcpSetup).toContain("gmail-api-push@system.gserviceaccount.com");
     expect(deploy).toContain("20270102090000_gmail_connect_hardening_and_bg_sync.sql");
+    expect(deploy).toContain("20270102140000_google_oauth_pkce_and_gmail_watch.sql");
     expect(deploy).toContain('"$fn" == "email-sync"');
+    expect(deploy).toContain("gmail-push-webhook");
     expect(deploy).toContain("GOOGLE_OAUTH_CLIENT_ID");
+    expect(deploy).toContain("GOOGLE_GMAIL_PUBSUB_TOPIC");
     expect(workflow).toContain("GOOGLE_OAUTH_CLIENT_ID");
     expect(workflow).toContain("GOOGLE_OAUTH_CLIENT_SECRET");
+    expect(workflow).toContain("GOOGLE_GMAIL_PUBSUB_TOPIC");
+
+    // PKCE S256 + atomic state consumption + fail-closed Pub/Sub webhook verification
+    expect(oauthShared).toContain("generatePkcePair");
+    expect(oauthShared).toContain("/api/google/oauth/callback");
+    expect(oauthStart).toContain('authUrl.searchParams.set("code_challenge_method", "S256")');
+    expect(oauthCb).toContain(".delete()");
+    expect(oauthCb).toContain("exchangeCodeForTokens(code, stateRow.code_verifier ?? null)");
+    expect(pushWebhook).toContain("constantTimeEqual");
+    expect(pushWebhook).toContain("https://www.googleapis.com/oauth2/v3/certs");
+  });
+
+  it("renders public /about and /privacy pages with TaskFlow Pro branding and Google Limited Use scope disclosures", () => {
+    const { unmount } = render(
+      <MemoryRouter>
+        <AboutPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("about-page")).toBeInTheDocument();
+    expect(screen.getAllByText(/TaskFlow Pro/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/gmail\.send/i)).toBeInTheDocument();
+    expect(screen.getByText(/Google API Services User Data Policy/i)).toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter>
+        <PrivacyPolicyPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("privacy-policy-page")).toBeInTheDocument();
+    expect(screen.getByText(/Exact Google OAuth Scopes Requested/i)).toBeInTheDocument();
+    expect(screen.getByText(/PKCE \(S256\)/i)).toBeInTheDocument();
   });
 });

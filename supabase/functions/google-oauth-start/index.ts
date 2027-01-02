@@ -1,5 +1,6 @@
 import {
   corsHeaders,
+  generatePkcePair,
   googleRedirectUri,
   json,
   requireUser,
@@ -24,15 +25,14 @@ Deno.serve(async (req) => {
     // Readiness check (safe metadata only — never exposes secret values)
     if (body?.action === "status") {
       const missingSecrets = REQUIRED_SECRETS.filter((key) => !Deno.env.get(key)?.trim());
-      const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
-      const expectedRedirectUri =
-        Deno.env.get("GOOGLE_OAUTH_REDIRECT_URI")?.trim() ||
-        (supabaseUrl ? `${supabaseUrl}/functions/v1/google-oauth-callback` : "");
+      const expectedRedirectUri = googleRedirectUri();
+      const pubsubTopic = Deno.env.get("GOOGLE_GMAIL_PUBSUB_TOPIC")?.trim() || "";
       return json({
         configured: missingSecrets.length === 0,
         missingSecrets,
         redirectUri: expectedRedirectUri,
         scopes,
+        pubsubConfigured: Boolean(pubsubTopic),
       });
     }
 
@@ -52,15 +52,20 @@ Deno.serve(async (req) => {
       .replace(/\//g, "_")
       .replace(/=+$/, "");
 
+    const { codeVerifier, codeChallenge } = await generatePkcePair();
+    let pkceStored = true;
+
     const { error } = await admin.from("google_oauth_states").insert({
       state,
       user_id: user.id,
       organization_id: profile?.organization_id ?? null,
       redirect_to: redirectTo,
       scope_mode: mode,
+      code_verifier: codeVerifier,
     });
     if (error) {
-      if (error.message?.includes("scope_mode")) {
+      if (error.message?.includes("code_verifier") || error.message?.includes("scope_mode")) {
+        pkceStored = false;
         const { error: fallbackErr } = await admin.from("google_oauth_states").insert({
           state,
           user_id: user.id,
@@ -83,6 +88,10 @@ Deno.serve(async (req) => {
     // and guarantees a fresh offline refresh token for background sync.
     authUrl.searchParams.set("prompt", "select_account consent");
     authUrl.searchParams.set("include_granted_scopes", "true");
+    if (pkceStored) {
+      authUrl.searchParams.set("code_challenge", codeChallenge);
+      authUrl.searchParams.set("code_challenge_method", "S256");
+    }
     if (typeof body?.loginHint === "string" && body.loginHint.includes("@")) {
       authUrl.searchParams.set("login_hint", body.loginHint.trim());
     }

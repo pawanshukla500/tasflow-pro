@@ -8,6 +8,7 @@ import {
   json,
   refreshAccessToken,
   requireUser,
+  startGmailPubSubWatch,
 } from "../_shared/google-oauth.ts";
 import { isInternalServiceRequest } from "../_shared/internal-auth.ts";
 import { refreshMicrosoftAccessToken } from "../_shared/microsoft-oauth.ts";
@@ -334,16 +335,38 @@ async function syncGmailAccount(
     nextCursor = canAdvancePartial ? lastCompletedBatchHistoryId : previousCursor;
   }
 
-  await admin
+  // Auto-renew Gmail Cloud Pub/Sub watch when configured and missing or expiring within 24 hours.
+  let watchUpdate: { watch_expiration?: string; watch_history_id?: string } = {};
+  const pubsubTopic = Deno.env.get("GOOGLE_GMAIL_PUBSUB_TOPIC")?.trim();
+  if (pubsubTopic && account.refresh_token_ciphertext) {
+    const currentExpMs = account.watch_expiration
+      ? new Date(String(account.watch_expiration)).getTime()
+      : 0;
+    if (!Number.isFinite(currentExpMs) || currentExpMs < Date.now() + 24 * 60 * 60_000) {
+      const renewed = await startGmailPubSubWatch(accessToken, pubsubTopic).catch(() => null);
+      if (renewed) {
+        watchUpdate = {
+          watch_expiration: renewed.expiration,
+          watch_history_id: renewed.historyId,
+        };
+      }
+    }
+  }
+
+  const baseSyncUpdate = {
+    status: "connected",
+    sync_cursor: nextCursor,
+    last_synced_at: new Date().toISOString(),
+    last_error: null,
+    synced_count: count ?? rows.length,
+  };
+  const { error: syncStatusErr } = await admin
     .from("user_email_accounts")
-    .update({
-      status: "connected",
-      sync_cursor: nextCursor,
-      last_synced_at: new Date().toISOString(),
-      last_error: null,
-      synced_count: count ?? rows.length,
-    })
+    .update({ ...baseSyncUpdate, ...watchUpdate })
     .eq("id", account.id);
+  if (syncStatusErr && /watch_expiration|watch_history_id|42703|schema cache/i.test(syncStatusErr.message)) {
+    await admin.from("user_email_accounts").update(baseSyncUpdate).eq("id", account.id);
+  }
 
   return { synced: rows.length, mode: usedHistorySync ? "incremental" : "full", emails: upserted };
 }
@@ -474,16 +497,38 @@ async function syncOutlookAccount(
     .select("id", { count: "exact", head: true })
     .eq("account_id", account.id);
 
-  await admin
+  // Auto-renew Gmail Cloud Pub/Sub watch when configured and missing or expiring within 24 hours.
+  let watchUpdate: { watch_expiration?: string; watch_history_id?: string } = {};
+  const pubsubTopic = Deno.env.get("GOOGLE_GMAIL_PUBSUB_TOPIC")?.trim();
+  if (pubsubTopic && account.refresh_token_ciphertext) {
+    const currentExpMs = account.watch_expiration
+      ? new Date(String(account.watch_expiration)).getTime()
+      : 0;
+    if (!Number.isFinite(currentExpMs) || currentExpMs < Date.now() + 24 * 60 * 60_000) {
+      const renewed = await startGmailPubSubWatch(accessToken, pubsubTopic).catch(() => null);
+      if (renewed) {
+        watchUpdate = {
+          watch_expiration: renewed.expiration,
+          watch_history_id: renewed.historyId,
+        };
+      }
+    }
+  }
+
+  const baseSyncUpdate = {
+    status: "connected",
+    sync_cursor: nextCursor,
+    last_synced_at: new Date().toISOString(),
+    last_error: null,
+    synced_count: count ?? rows.length,
+  };
+  const { error: syncStatusErr } = await admin
     .from("user_email_accounts")
-    .update({
-      status: "connected",
-      sync_cursor: nextCursor,
-      last_synced_at: new Date().toISOString(),
-      last_error: null,
-      synced_count: count ?? rows.length,
-    })
+    .update({ ...baseSyncUpdate, ...watchUpdate })
     .eq("id", account.id);
+  if (syncStatusErr && /watch_expiration|watch_history_id|42703|schema cache/i.test(syncStatusErr.message)) {
+    await admin.from("user_email_accounts").update(baseSyncUpdate).eq("id", account.id);
+  }
 
   return { synced: rows.length, mode: usedDelta ? "incremental" : "full", emails: upserted };
 }
@@ -749,11 +794,12 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const accountId = typeof body?.accountId === "string" ? body.accountId : null;
     const syncAll = isInternal && Boolean(body?.sync_all);
+    const internalSingleAccount = isInternal && Boolean(accountId) && !syncAll;
     const maxMessages = Math.min(Math.max(Number(body?.maxMessages || (syncAll ? 20 : 30)), 5), 100);
 
     let admin = adminClient();
     let authedUserId: string | null = null;
-    if (!syncAll) {
+    if (!syncAll && !internalSingleAccount) {
       const authed = await requireUser(req);
       admin = authed.admin;
       authedUserId = authed.user.id;
@@ -768,6 +814,8 @@ Deno.serve(async (req) => {
     if (authedUserId) {
       query = query.eq("user_id", authedUserId);
       if (accountId) query = query.eq("id", accountId);
+    } else if (internalSingleAccount && accountId) {
+      query = query.eq("id", accountId).limit(1);
     } else {
       // Exclude expired popup-only Gmail rows before LIMIT so they can never starve syncable accounts.
       const refreshCutoffIso = new Date(Date.now() + 60_000).toISOString();

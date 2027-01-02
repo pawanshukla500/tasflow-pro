@@ -757,7 +757,8 @@ export async function startGmailAccountOAuth(
   }
 
   if (serverOAuthConfigured) {
-    await connectGoogle(redirectTo, "workspace", loginHint);
+    // Request strictly least-privilege Gmail scopes (without forcing Calendar) when connecting Gmail from Inbox.
+    await connectGoogle(redirectTo, "gmail", loginHint);
     return { mode: "redirect" };
   }
 

@@ -212,6 +212,8 @@ jobs:
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
           GOOGLE_OAUTH_REDIRECT_URI: ${{ secrets.GOOGLE_OAUTH_REDIRECT_URI }}
           GOOGLE_TOKEN_ENCRYPTION_KEY: ${{ secrets.GOOGLE_TOKEN_ENCRYPTION_KEY }}
+          GOOGLE_GMAIL_PUBSUB_TOPIC: ${{ secrets.GOOGLE_GMAIL_PUBSUB_TOPIC }}
+          GOOGLE_GMAIL_WEBHOOK_SECRET: ${{ secrets.GOOGLE_GMAIL_WEBHOOK_SECRET }}
           PROJECT_REF: ${{ env.SUPABASE_PROJECT_REF }}
           CI: "true"
         run: bash scripts/deploy-supabase.sh

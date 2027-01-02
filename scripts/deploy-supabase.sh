@@ -117,7 +117,8 @@ if [[ -n "${SUPABASE_DB_PASSWORD:-}" ]]; then
       "20270101120000_universal_mail_providers_and_rules.sql" \
       "20270101140000_reconcile_mcp_oauth_schema.sql" \
       "20270101180000_github_pr_links_and_daily_backups.sql" \
-      "20270102090000_gmail_connect_hardening_and_bg_sync.sql"; do
+      "20270102090000_gmail_connect_hardening_and_bg_sync.sql" \
+      "20270102140000_google_oauth_pkce_and_gmail_watch.sql"; do
       if [[ -f "$REPO_DIR/supabase/migrations/$mig" ]]; then
         echo "  - Applying $mig via db query..."
         $SUPABASE_CLI db query --db-url "$SUPABASE_DB_URL" -f "$REPO_DIR/supabase/migrations/$mig" \
@@ -172,14 +173,16 @@ else
   echo "    npx supabase secrets set META_MODEL_API_KEY=your-key --project-ref $PROJECT_REF"
 fi
 
-# Optional full server-side Google OAuth 2.0 secrets for offline Gmail refresh tokens
+# Optional full server-side Google OAuth 2.0 + Gmail Pub/Sub Push secrets
 GOOGLE_OAUTH_SECRET_ARGS=()
 [[ -n "${GOOGLE_OAUTH_CLIENT_ID:-}" ]] && GOOGLE_OAUTH_SECRET_ARGS+=("GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID}")
 [[ -n "${GOOGLE_OAUTH_CLIENT_SECRET:-}" ]] && GOOGLE_OAUTH_SECRET_ARGS+=("GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET}")
 [[ -n "${GOOGLE_OAUTH_REDIRECT_URI:-}" ]] && GOOGLE_OAUTH_SECRET_ARGS+=("GOOGLE_OAUTH_REDIRECT_URI=${GOOGLE_OAUTH_REDIRECT_URI}")
 [[ -n "${GOOGLE_TOKEN_ENCRYPTION_KEY:-}" ]] && GOOGLE_OAUTH_SECRET_ARGS+=("GOOGLE_TOKEN_ENCRYPTION_KEY=${GOOGLE_TOKEN_ENCRYPTION_KEY}")
+[[ -n "${GOOGLE_GMAIL_PUBSUB_TOPIC:-}" ]] && GOOGLE_OAUTH_SECRET_ARGS+=("GOOGLE_GMAIL_PUBSUB_TOPIC=${GOOGLE_GMAIL_PUBSUB_TOPIC}")
+[[ -n "${GOOGLE_GMAIL_WEBHOOK_SECRET:-}" ]] && GOOGLE_OAUTH_SECRET_ARGS+=("GOOGLE_GMAIL_WEBHOOK_SECRET=${GOOGLE_GMAIL_WEBHOOK_SECRET}")
 if [[ "${#GOOGLE_OAUTH_SECRET_ARGS[@]}" -gt 0 ]]; then
-  echo "==> Setting Google OAuth secrets (${#GOOGLE_OAUTH_SECRET_ARGS[@]} keys)..."
+  echo "==> Setting Google OAuth / Gmail Push secrets (${#GOOGLE_OAUTH_SECRET_ARGS[@]} keys)..."
   $SUPABASE_CLI secrets set "${GOOGLE_OAUTH_SECRET_ARGS[@]}" --project-ref "$PROJECT_REF" \
     || echo "    WARNING: could not set Google OAuth secrets (continuing)"
 fi
@@ -206,6 +209,7 @@ MCP_FUNCTIONS=(mcp-server mcp-oauth issue-mcp-token)
 GITHUB_BACKUP_FUNCTIONS=(github-connect github-sync github-webhook run-daily-backup)
 GOOGLE_FUNCTIONS=(
   google-oauth-start google-oauth-callback google-disconnect google-calendar-sync
+  gmail-push-webhook
   microsoft-oauth-start microsoft-oauth-callback
   email-account-connect email-sync email-send-reply
 )
@@ -241,7 +245,7 @@ done
 
 for fn in "${GOOGLE_FUNCTIONS[@]}"; do
   echo "  - $fn"
-  if [[ "$fn" == "google-oauth-callback" || "$fn" == "microsoft-oauth-callback" || "$fn" == "email-sync" ]]; then
+  if [[ "$fn" == "google-oauth-callback" || "$fn" == "gmail-push-webhook" || "$fn" == "microsoft-oauth-callback" || "$fn" == "email-sync" ]]; then
     deploy_function "$fn" --no-verify-jwt || \
       echo "    WARNING: $fn deploy failed (continuing)"
   else
